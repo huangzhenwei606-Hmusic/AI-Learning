@@ -51,7 +51,7 @@ class CancellationNotificationsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = str(Path(directory) / 'test.db')
             db = sqlite3.connect(path)
-            db.executescript('''CREATE TABLE schedule(id INTEGER, status TEXT, charge_lessons REAL DEFAULT 0, policy_waiver_applied INTEGER DEFAULT 0, pending_fee_amount REAL DEFAULT 0, duration INTEGER DEFAULT 30);
+            db.executescript('''CREATE TABLE schedule(id INTEGER, status TEXT, charge_lessons REAL DEFAULT 0, policy_waiver_applied INTEGER DEFAULT 0, pending_fee_amount REAL DEFAULT 0, duration INTEGER DEFAULT 30, student_charge_amount REAL DEFAULT 75);
                 INSERT INTO schedule(id,status) VALUES(3,'parent_cancel_pending_confirm');
                 CREATE TABLE lesson_change_requests(id INTEGER,parent_id,student_name,schedule_id,
                 request_type,original_date,original_time,teacher,classroom,policy_status,fee_preview,
@@ -90,6 +90,17 @@ class CancellationNotificationsTest(unittest.TestCase):
             self.assertIn('Submitted 2026-11-21 10:51 PST', preview)
             self.assertIn('<b>excused_24h</b>', preview)
             self.assertIn('<b>$0.00 extra fee</b>', preview)
+            with sqlite3.connect(path) as conn:
+                conn.execute("UPDATE lesson_change_requests SET created_at='2026-11-22T12:00:00-08:00'")
+                conn.execute("UPDATE schedule SET status='present', charge_lessons=1")
+            no_show = review(24)
+            self.assertIn('Full lesson fee: $75.00', no_show)
+            self.assertIn('Confirm full lesson fee ($75.00)', no_show)
+            self.assertIn('will not deduct it again', no_show)
+            self.assertNotIn('value="apply_policy"', no_show)
+            self.assertIn('value="no_charge"', no_show)
+            with sqlite3.connect(path) as conn:
+                conn.execute("UPDATE lesson_change_requests SET created_at='2026-11-21T10:51:00-08:00'")
             scope['request'] = SimpleNamespace(method='POST',form={'action':'apply_policy'})
             self.assertEqual(review(24).split('?')[0], '/lesson_change_request/24')
             notify.assert_called_once()

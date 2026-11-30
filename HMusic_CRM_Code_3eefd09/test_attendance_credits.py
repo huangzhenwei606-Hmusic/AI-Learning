@@ -144,7 +144,7 @@ class AttendanceCreditsTest(unittest.TestCase):
                          ensure_v321_schema=lambda:None, is_payroll_locked=lambda _:False,
                          hmusic_teacher_name_matches=lambda a,b:a==b,
                          hmusic_waiver_holder=lambda *args:dict(used=0,allowance=0),
-                         get_business_rule=lambda status:dict(student_charge_percent=100,teacher_pay_percent=100,deduct_lesson=int(status=='present')),
+                         get_business_rule=lambda status:dict(student_charge_percent=0 if status=='no_show' else 100,teacher_pay_percent=100,deduct_lesson=int(status=='present')),
                          maybe_handle_enrollment_renewal=lambda *args:[],
                          hmusic_policy_status_label=lambda s:s, app=SimpleNamespace(logger=Mock()))
             tree = ast.parse(Path(__file__).with_name('app.py').read_text())
@@ -166,12 +166,13 @@ class AttendanceCreditsTest(unittest.TestCase):
             if not legacy:
                 with sqlite3.connect(path) as check:
                     check.execute('UPDATE schedule SET student_charge_amount=75')
+                self.assertTrue(scope['apply_lesson_status'](1,'present')['ok'])
                 for _ in range(2):
                     self.assertTrue(scope['apply_lesson_status'](1,'no_show',use_policy_waiver=False)['ok'])
                 with sqlite3.connect(path) as check:
                     self.assertEqual(check.execute('SELECT lessons_left FROM enrollments WHERE id=8').fetchone()[0],9)
                     self.assertEqual(check.execute('SELECT charge_lessons,revenue_amount,pending_fee_amount FROM schedule').fetchone(),(1,75,0))
-                self.assertTrue(scope['apply_lesson_status'](1,'scheduled')['ok'])
+                self.assertTrue(scope['apply_lesson_status'](1,'excused_24h',use_policy_waiver=False)['ok'])
                 with sqlite3.connect(path) as check:
                     self.assertEqual(check.execute('SELECT lessons_left FROM enrollments WHERE id=8').fetchone()[0],10)
 

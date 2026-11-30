@@ -15777,8 +15777,8 @@ def apply_lesson_status(schedule_id, status, actor="system", reason=None, allowe
 
     if status == "no_show":
         new_charge_lessons = 0 if policy_waiver_applied else 1
-        student_charge_units = 0 if policy_waiver_applied else student_charge_units
-        revenue_amount = 0 if policy_waiver_applied else revenue_amount
+        student_charge_units = 0 if policy_waiver_applied else 1
+        revenue_amount = 0 if policy_waiver_applied else round(student_charge_amount, 2)
         profit_amount = round(revenue_amount - payroll_amount, 2)
     elif status == "last_min_cancel":
         new_charge_lessons = 0
@@ -16241,7 +16241,7 @@ def lesson_change_request_detail(request_id):
         return "<h1>Request not found</h1>"
 
     cursor.execute("""
-    SELECT status, COALESCE(charge_lessons, 0), COALESCE(policy_waiver_applied, 0), COALESCE(pending_fee_amount, 0), COALESCE(duration, 30)
+    SELECT status, COALESCE(charge_lessons, 0), COALESCE(policy_waiver_applied, 0), COALESCE(pending_fee_amount, 0), COALESCE(duration, 30), student_charge_amount
     FROM schedule
     WHERE id = ?
     """, (req[3],))
@@ -16346,6 +16346,20 @@ def lesson_change_request_detail(request_id):
 
     status_label = hmusic_policy_status_label(policy_status)
     fee_preview = hmusic_cancellation_charge_preview(policy_status, preview_amount, bool(req[11]))
+    charge_label = "Confirm + charge"
+    policy_label = "Confirm cancellation"
+    charge_explanation = ""
+    if policy_status == "no_show":
+        tuition = schedule_state[5] if schedule_state else None
+        tuition_label = f"${hmusic_money(tuition)}" if tuition is not None and float(tuition) > 0 else "100% tuition"
+        fee_preview = f"Full lesson fee: {tuition_label} · 1 lesson credit"
+        charge_label = f"Confirm full lesson fee ({tuition_label})"
+        policy_label = "Confirm with policy waiver" if req[11] else charge_label
+        charge_explanation = (
+            "No Show uses one full lesson credit, with no additional cancellation fee. "
+            "If this lesson already used a credit, confirming full tuition will not deduct it again. "
+            "Confirm no charge returns any credit already deducted for this lesson."
+        )
     waiver_text = "Available" if req[11] else "Not available"
     request_status_display = "confirmed" if (req[13] or "") == "approved" else (req[13] or "pending")
     current_state = ""
@@ -16362,13 +16376,16 @@ def lesson_change_request_detail(request_id):
     decision_label = decision_labels.get(req[14] or "", "Cancellation request reviewed")
     owner_note_html = f'<p><b>Manager note:</b> {escape(req[15])}</p>' if req[15] else ""
     if request_is_actionable:
+        policy_button = (f'<button class="primary" name="action" value="apply_policy" type="submit">{escape(policy_label)}</button>'
+                         if policy_status != "no_show" or req[11] else "")
         decision_panel = f"""
             <form class="card" method="POST">
                 <label class="muted">Manager note</label>
                 <textarea name="owner_note" placeholder="Optional note for parent / internal record">{escape(req[15] or '')}</textarea>
+                <p>{escape(charge_explanation)}</p>
                 <div class="actions">
-                    <button class="primary" name="action" value="apply_policy" type="submit">Confirm cancellation</button>
-                    <button class="warn" name="action" value="charge" type="submit">Confirm + charge</button>
+                    {policy_button}
+                    <button class="warn" name="action" value="charge" type="submit">{escape(charge_label)}</button>
                     <button name="action" value="no_charge" type="submit">Confirm no charge</button>
                     <button class="danger" name="action" value="reject" type="submit">Reject request</button>
                 </div>
