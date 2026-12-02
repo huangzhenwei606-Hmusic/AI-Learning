@@ -180,6 +180,13 @@ class FamilyBillingTests(unittest.TestCase):
         self.conn.execute("UPDATE invoices SET invoice_type='cancellation_fee',enrollment_id=NULL WHERE id=3");self.conn.commit()
         bid=self.create();self.settle(bid);self.assertEqual(self.balances(),[7,7,-1,8])
 
+    def test_extra_charge_settlement_gets_no_credit(self):
+        self.conn.execute("UPDATE invoices SET invoice_type='extra_charge',enrollment_id=NULL,charge_lessons=0,credits_applied=0 WHERE id=3")
+        self.conn.commit()
+        bid = self.create()
+        self.settle(bid)
+        self.assertEqual(self.balances(), [7,7,-1,8])
+
     def test_payment_processing_does_not_grant(self):
         self.create(method='Stripe ACH');self.assertEqual(self.balances(),[-3,-3,-1,8]);self.assertEqual(self.conn.execute('SELECT COUNT(*) FROM payments').fetchone()[0],0)
         self.assertEqual(list(self.conn.execute('SELECT status FROM invoices')), [('unpaid',)]*3)

@@ -22161,6 +22161,7 @@ def parent_admin(parent_id):
         family_billing_actions = billing_links
     else:
         family_billing_actions = ""
+    family_billing_actions += f'<a class="button compact" href="/parent_admin/{parent[0]}/extra_charge">Add extra charge</a>'
     family_billing_actions += f'<a class="button primary compact" href="/family_billing/{parent[0]}">Combine payments</a>'
     try:
         unread_count = get_unread_notification_count("parent", str(parent[0]))
@@ -50602,3 +50603,6 @@ register_teacher_schedule_changes(app, globals())
 
 from owner_group_roster import register_owner_group_roster
 register_owner_group_roster(app, globals())
+
+from extra_charges import install_extra_charges
+install_extra_charges(app, globals())
