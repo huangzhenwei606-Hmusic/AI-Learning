@@ -53,7 +53,7 @@ def ensure_schema(cursor):
         cursor.execute("ALTER TABLE family_payment_links ADD COLUMN sms_body TEXT NOT NULL DEFAULT ''")
     cursor.execute('PRAGMA table_info(family_payment_links)')
     columns={row[1] for row in cursor.fetchall()}
-    for name, definition in [('sent_at','INTEGER'),('sms_result',"TEXT NOT NULL DEFAULT ''"),('email_status',"TEXT NOT NULL DEFAULT 'not sent'"),('email_destination',"TEXT NOT NULL DEFAULT ''"),('email_result',"TEXT NOT NULL DEFAULT ''"),('email_sent_at','INTEGER')]:
+    for name, definition in [('sent_at','INTEGER'),('sms_result',"TEXT NOT NULL DEFAULT ''"),('email_status',"TEXT NOT NULL DEFAULT 'not sent'"),('email_destination',"TEXT NOT NULL DEFAULT ''"),('email_result',"TEXT NOT NULL DEFAULT ''"),('email_sent_at','INTEGER'),('pdf_version','INTEGER'),('email_pdf_version','INTEGER')]:
         if name not in columns:cursor.execute(f'ALTER TABLE family_payment_links ADD COLUMN {name} {definition}')
 
 
@@ -138,6 +138,7 @@ def create_batch(cursor, parent_id, allocation_ids, method, request_key, api):
             (family_payment_id, allocation_id, invoice_id, student_name, enrollment_id,
              lessons, amount_cents, course_name, teacher_name) VALUES (?,?,?,?,?,?,?,?,?)""", (batch_id,) + item)
         api['refresh_invoice_status_from_allocations'](cursor, item[1])
+    if api.get('render_family_documents'):api['render_family_documents'](cursor,batch_id)
     return batch_id
 
 
@@ -180,6 +181,7 @@ def settle_batch(cursor, batch_id, method, reference, paid_cents, api, payment_d
             raise FamilyPaymentError(result.get('error') or 'Unable to apply payment.')
     cursor.execute("""UPDATE family_payments SET status='paid', reference=?, paid_at=? WHERE id=?""",
         (reference, datetime.now().strftime('%Y-%m-%d %H:%M:%S'), batch_id))
+    if api.get('render_family_documents'):api['render_family_documents'](cursor,batch_id)
     return True
 
 
@@ -295,7 +297,8 @@ def install_family_billing(app, api):
         conn=connect()
         try:
             cur=conn.cursor();batch=load(cur,batch_id);authorize(batch[1],batch_id)
-            return pdf_response(family_document(cur,batch_id),kind)
+            response=pdf_response(family_document(cur,batch_id),kind,cur,owner=bool(api['require_owner']()))
+            conn.commit();return response
         finally:conn.close()
 
     def error(message, status=409):
@@ -389,7 +392,22 @@ def install_family_billing(app, api):
                     if batch[3]!='checkout':return error('Payment is closed or processing. Review the combined bill before sending a reminder.')
                 action=request.form.get('action')
                 if latest and latest[0] in ('sending','unconfirmed') and action in ('create','remind'):return error('The previous SMS result is uncertain. Check provider records before requesting another send.')
-                if action not in ('create','remind','send'):return error('Unknown action.',400)
+                if action not in ('create','remind','send','edit_details'):return error('Unknown action.',400)
+                if action=='edit_details':
+                    # Presentation fields only: amounts, students, teachers and credits stay bound.
+                    cur.execute('UPDATE family_payments SET status=status WHERE id=?',(batch_id,))
+                    if load(cur,batch_id)[3] not in ('creating','checkout'):
+                        return error('Only an unpaid bill can be edited.')
+                    ids=[x[0] for x in cur.execute('SELECT invoice_id FROM family_payment_items WHERE family_payment_id=?',(batch_id,)).fetchall()]
+                    for iid in sorted(set(ids)):
+                        cur.execute('UPDATE invoices SET status=status WHERE id=?',(iid,))
+                        if cur.execute("SELECT 1 FROM invoice_allocations WHERE invoice_id=? AND status IN ('paid','processing','pending_confirmation')",(iid,)).fetchone():return error('An invoice is paid or processing. Its PDF details cannot be edited.')
+                        values=[request.form.get(f'{key}_{iid}','').strip() for key in ('course','coverage','start','note')]
+                        if any(len(v)>limit for v,limit in zip(values,(200,200,200,2000))):return error('Course details are too long.',400)
+                        cur.execute('UPDATE invoices SET coverage_class=?,coverage_title=?,coverage_start=?,coverage_note=? WHERE id=?',(*values,iid))
+                    from billing_documents import render_family_documents
+                    render_family_documents(cur,batch_id,'owner:course-details')
+                    conn.commit();return redirect(f'/family_payment/{batch_id}/share')
                 token=request.form.get('token') if action=='send' else secrets.token_urlsafe(32)
                 if not token:return error('Generate a payment link first.',400)
                 digest=hashlib.sha256(token.encode()).hexdigest()
@@ -405,30 +423,42 @@ def install_family_billing(app, api):
                 if not link or link[0]!=batch_id or link[1]<=int(time.time()):return error('This payment link is unavailable.')
                 body=request.form.get('sms_body',default_body).strip() if action=='send' else default_body
                 if not body or len(body)>1000:return error('Enter SMS text between 1 and 1000 characters.',400)
+                # Serialize edits with preview validation; release before external delivery.
+                cur.execute('UPDATE family_payments SET status=status WHERE id=?',(batch_id,))
+                from billing_documents import family_document,save_document
+                doc=family_document(cur,batch_id)
+                doc['payment_url']=api['public_url_for']('/f/'+token)
+                version,pdf_bytes=save_document(cur,doc,'invoice','owner:preview')
+                old_version=cur.execute('SELECT pdf_version FROM family_payment_links WHERE token_hash=?',(digest,)).fetchone()[0]
+                if action=='send' and old_version and old_version!=version:
+                    return error('Invoice details changed after preview. Generate and review a new preview before sending.')
+                cur.execute('UPDATE family_payment_links SET pdf_version=? WHERE token_hash=? AND pdf_version IS NULL',(version,digest));conn.commit()
                 if action=='send':
                     also_email=request.form.get('send_email')=='1'
                     if also_email and not email_valid:return error('Add a valid email address to this payer profile before sending.',400)
                     if latest and latest[0] in ('sending','unconfirmed') and link[2]=='not sent':return error('Check the previous uncertain SMS result before sending another reminder.')
-                    if not phone:return error('Add a valid phone number to this payer profile before sending.',400)
-                    if not api['sms_config_status']()[0]:return error('SMS provider is not configured.',503)
-                    cur.execute("UPDATE family_payment_links SET sms_status='sending',destination=?,sms_body=?,sent_at=? WHERE token_hash=? AND sms_status='not sent'",(phone,body,int(time.time()),digest))
+                    send_sms=request.form.getlist('send_sms')[-1]=='1' if request.form.getlist('send_sms') else True
+                    if not send_sms and not also_email:return error('Choose SMS or Email.',400)
+                    if send_sms and not phone:return error('Add a valid phone number to this payer profile before sending.',400)
+                    if send_sms and not api['sms_config_status']()[0]:return error('SMS provider is not configured.',503)
+                    cur.execute("UPDATE family_payment_links SET sms_status='sending',destination=?,sms_body=?,sent_at=? WHERE token_hash=? AND sms_status='not sent' AND ?=1",(phone,body,int(time.time()),digest,int(send_sms)))
                     send=cur.rowcount==1;conn.commit()
                     if send:
                         try:
-                            ok,delivery_result=api['send_sms_delivery'](phone,'Combined family invoice',body+'\n\nPay here:', '/f/'+token)
+                            ok,delivery_result=api['send_sms_delivery'](phone,'Combined family invoice',body+'\n\nInvoice PDF: '+api['public_url_for']('/f/'+token+'/invoice.pdf')+'\n\nPay here:', '/f/'+token)
                         except Exception:ok=False;delivery_result='Provider result unavailable; check records before retrying.'
                         cur.execute('UPDATE family_payment_links SET sms_status=?,sms_result=? WHERE token_hash=?',('accepted' if ok else 'unconfirmed',str(delivery_result)[:500],digest));conn.commit()
                     if also_email:
                         # Claim before contacting SMTP. An uncertain result must never be replayed.
-                        cur.execute("UPDATE family_payment_links SET email_status='sending',email_destination=?,email_sent_at=? WHERE token_hash=? AND email_status='not sent'",(email,int(time.time()),digest))
+                        cur.execute("UPDATE family_payment_links SET email_status='sending',email_destination=?,email_sent_at=?,email_pdf_version=? WHERE token_hash=? AND email_status='not sent'",(email,int(time.time()),version if request.form.get('attach_pdf')=='1' else None,digest))
                         send_email=cur.rowcount==1;conn.commit()
                         if send_email:
                             cur.execute('SELECT invoice_id,student_name,course_name,teacher_name,lessons,amount_cents FROM family_payment_items WHERE family_payment_id=? ORDER BY id',(batch_id,))
-                            breakdown='\n'.join(f'Invoice #{i}: {student} · {course or "Fee"} · {teacher or ""} · {credits:g} lessons · ${amount/100:,.2f}' for i,student,course,teacher,credits,amount in cur.fetchall())
+                            breakdown='\n'.join(f'Invoice #{line["invoice_id"]}: {line["student"]} · {line["course"] or "Fee"} · {line["teacher"]} · {line["lessons"]:g} lessons · ${line["amount"]:,.2f}'+(' · '+line['start'] if line.get('start') else '')+(' · '+line['note'] if line.get('note') else '') for line in doc['lines'])
                             stored_body=cur.execute('SELECT sms_body FROM family_payment_links WHERE token_hash=?',(digest,)).fetchone()[0]
                             email_body=(stored_body or body)+'\n\n'+breakdown+f'\n\nTotal: ${batch[4]/100:,.2f}'
                             try:
-                                ok,detail=api['send_email_delivery'](email,'H-Music: Combined family invoice',email_body,'/f/'+token)
+                                ok,detail=api['send_email_delivery'](email,'H-Music: Combined family invoice',email_body,'/f/'+token,attachments=[(f'H-Music-invoice-{doc["number"]}.pdf',pdf_bytes)] if request.form.get('attach_pdf')=='1' else None)
                             except Exception:
                                 ok=False;detail='Email result unavailable; check delivery records before retrying.'
                             cur.execute('UPDATE family_payment_links SET email_status=?,email_result=? WHERE token_hash=?',('accepted' if ok else 'unconfirmed',str(detail)[:500],digest));conn.commit()
@@ -436,24 +466,41 @@ def install_family_billing(app, api):
                 stored_body=cur.execute('SELECT sms_body FROM family_payment_links WHERE token_hash=?',(digest,)).fetchone()[0]
                 if status!='not sent':body=stored_body or default_body
                 url=api['public_url_for']('/f/'+token)
-                preview='H-Music: Combined family invoice\n'+body+'\n\nPay here:\n'+url
+                preview='H-Music: Combined family invoice\n'+body+'\n\nInvoice PDF: '+url+'/invoice.pdf'+'\n\nPay here:\n'+url
                 result=sms_status_notice(status,phone)+f'''<label>Family payment link<input aria-label="Family payment link" readonly style="width:100%;box-sizing:border-box" value="{escape(url,quote=True)}" onclick="this.select()"></label>
                     <form method="post"><input type="hidden" name="action" value="send"><input type="hidden" name="token" value="{escape(token,quote=True)}">
                     <label for="sms-body">SMS text (editable)</label><textarea id="sms-body" name="sms_body" maxlength="1000" required rows="6" style="width:100%;box-sizing:border-box" {'readonly' if status!='not sent' else ''}>{escape(body)}</textarea>
                     <p class="muted">The heading and payment link are included automatically. Amounts and course credits come from the selected invoices.</p>
                     <h2>Parent SMS preview</h2><pre id="sms-preview" style="white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f7fb;padding:16px">{escape(preview)}</pre>
+                    <input type="hidden" name="send_sms" value="0"><label><input type="checkbox" name="send_sms" value="1" {'checked' if action!='send' or send_sms else ''}> Send SMS</label><br>
                     <label><input type="checkbox" name="send_email" value="1" {'disabled' if not email_valid or status!='not sent' else ''}> Also send by Email — {escape(email if email_valid else 'valid payer email missing')}</label>
-                    <p class="muted">Email includes this message, the invoice/course breakdown, total, and the same secure payment link. Previewing sends nothing.</p>
-                    <button {'disabled' if status!='not sent' or not phone else ''} style="{'background:#94a3b8;cursor:default' if status!='not sent' else ''}">{'SMS submitted' if status=='accepted' else 'Check SMS status before retrying' if status!='not sent' else 'Send family payment SMS + selected Email'}</button></form>
-                    <script>document.getElementById('sms-body').addEventListener('input',function(){{document.getElementById('sms-preview').textContent=['H-Music: Combined family invoice',this.value.trim(),'','Pay here:',document.querySelector('[aria-label="Family payment link"]').value].join(String.fromCharCode(10));}});</script>'''
+                    <br><label><input type="checkbox" name="attach_pdf" value="1" checked> Attach Invoice PDF to Email</label>
+                    <p><a class="button" href="/f/{escape(token)}/invoice.pdf?view=1" target="_blank" rel="noopener">Preview / download Invoice PDF</a></p>
+                    <p class="muted">Email includes this message, the invoice/course breakdown, total, the selected PDF attachment, and the same secure payment link. Previewing sends nothing.</p>
+                    <button {'disabled' if status!='not sent' else ''} style="{'background:#94a3b8;cursor:default' if status!='not sent' else ''}">{'SMS submitted' if status=='accepted' else 'Check SMS status before retrying' if status!='not sent' else 'Send selected SMS / Email'}</button></form>
+                    <script>document.getElementById('sms-body').addEventListener('input',function(){{document.getElementById('sms-preview').textContent=['H-Music: Combined family invoice',this.value.trim(),'','Invoice PDF: '+document.querySelector('[aria-label="Family payment link"]').value+'/invoice.pdf','','Pay here:',document.querySelector('[aria-label="Family payment link"]').value].join(String.fromCharCode(10));}});</script>'''
             cur.execute('SELECT invoice_id,student_name,course_name,teacher_name,lessons,amount_cents FROM family_payment_items WHERE family_payment_id=? ORDER BY id',(batch_id,))
             items=''.join(f'<tr><td>#{i}</td><td>{escape(s)}</td><td>{escape(c or "Fee")} · {escape(t or "")}</td><td>{l:g}</td><td>${n/100:,.2f}</td></tr>' for i,s,c,t,l,n in cur.fetchall())
             history_rows=cur.execute("SELECT sent_at,destination,sms_status,sms_body,sms_result FROM family_payment_links WHERE batch_id=? AND sms_status!='not sent' ORDER BY COALESCE(sent_at,0) DESC,expires_at DESC",(batch_id,)).fetchall()
             history=''.join(f'<tr><td>{datetime.fromtimestamp(ts,ZoneInfo("America/Los_Angeles")).strftime("%Y-%m-%d %I:%M:%S %p %Z") if ts else "Legacy record — time unavailable"}</td><td>{escape(dest)}</td><td>{escape(status)}<p>{escape(detail)}</p></td><td><details><summary>View SMS text</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(body)}</pre><p>Pay here: payment link for this combined bill (stored securely as a token hash).</p></details></td></tr>' for ts,dest,status,body,detail in history_rows)
-            email_rows=cur.execute("SELECT email_sent_at,email_destination,email_status,email_result FROM family_payment_links WHERE batch_id=? AND email_status!='not sent' ORDER BY email_sent_at DESC",(batch_id,)).fetchall()
-            email_history=''.join(f'<tr><td>{datetime.fromtimestamp(ts,ZoneInfo("America/Los_Angeles")).strftime("%Y-%m-%d %I:%M:%S %p %Z") if ts else "Time unavailable"}</td><td>{escape(dest)}</td><td>{escape(status)} · {escape(detail)}</td></tr>' for ts,dest,status,detail in email_rows)
+            email_rows=cur.execute("SELECT email_sent_at,email_destination,email_status,email_result,email_pdf_version FROM family_payment_links WHERE batch_id=? AND email_status!='not sent' ORDER BY email_sent_at DESC",(batch_id,)).fetchall()
+            email_history=''.join(f'<tr><td>{datetime.fromtimestamp(ts,ZoneInfo("America/Los_Angeles")).strftime("%Y-%m-%d %I:%M:%S %p %Z") if ts else "Time unavailable"}</td><td>{escape(dest)}</td><td>{escape(status)} · {escape(detail)} · {('PDF version '+str(pdf_version)) if pdf_version else 'No PDF attachment'}</td></tr>' for ts,dest,status,detail,pdf_version in email_rows)
+            from billing_documents import family_document,ensure_document_schema
+            doc=family_document(cur,batch_id)
+            fields='';seen_invoices=set()
+            for line in doc['lines']:
+                iid=line['invoice_id']
+                if iid in seen_invoices:continue
+                seen_invoices.add(iid)
+                inputs=''.join(f'<label style="display:block;margin:8px 0">{label}<input style="display:block;width:95%" name="{key}_{iid}" maxlength="{limit}" value="{escape(str(line.get(source,'') or ''),quote=True)}"></label>' for key,source,label,limit in [('course','course','Custom course / fee name',200),('coverage','coverage','Semester / coverage',200),('start','start','Semester start date(s)',200),('note','note','Course details / fee date and reason',2000)])
+                fields+=f'<fieldset><legend>Invoice #{iid} · {escape(line["student"])}</legend>{inputs}</fieldset>'
+            details=f'<details><summary>Edit PDF course details</summary><form method="post"><input type="hidden" name="action" value="edit_details">{fields}<button>Save details and regenerate PDF</button></form></details>' if batch[3] in ('creating','checkout') else ''
+            ensure_document_schema(cur)
+            versions=cur.execute('SELECT id,kind,created_at,actor FROM billing_document_versions WHERE document_key=? ORDER BY id DESC',(doc['number'],)).fetchall()
+            version_history=''.join(f'<li><a href="/family_payment/{batch_id}/{escape(kind)}.pdf?version={vid}&amp;inline=1" target="_blank" rel="noopener">{escape(kind.title())} version {vid}</a> · {escape(at)} · {escape(actor)}</li>' for vid,kind,at,actor in versions)
+            conn.commit()
             reminder_form='<form method="post"><input type="hidden" name="action" value="remind"><button>Send reminder again · preview first</button></form>' if batch[3] not in ('paid','submitted','processing','checkout_starting') else '<p>No new payment reminder: this bill is paid or being processed.</p>'
-            return page('Send combined invoice by SMS / Email',f'''<p>Recipient: {escape(str(parent[0] if parent else ''))} · {escape(phone or 'phone missing')}</p><table><tr><th>Invoice</th><th>Student</th><th>Course / teacher</th><th>Credits</th><th>Amount</th></tr>{items}</table><h2>Total ${batch[4]/100:,.2f}</h2>{result}
+            return page('Send combined invoice by SMS / Email',f'''<p>Recipient: {escape(str(parent[0] if parent else ''))} · {escape(phone or 'phone missing')}</p><table><tr><th>Invoice</th><th>Student</th><th>Course / teacher</th><th>Credits</th><th>Amount</th></tr>{items}</table><h2>Total ${batch[4]/100:,.2f}</h2>{result}{details}<h2>Saved PDF versions</h2><ul>{version_history or '<li>Automatically generated when a bill is created or previewed.</li>'}</ul>
                 {reminder_form}<h2>Email sending history</h2><table><tr><th>Time (Los Angeles)</th><th>Recipient</th><th>Result</th></tr>{email_history or '<tr><td colspan="3">No Email sent yet.</td></tr>'}</table><p class="muted">Accepted means the mail server accepted the email, not confirmed inbox delivery. Unconfirmed results require review before retrying.</p><h2>SMS sending history</h2><div class="table-wrap"><table><tr><th>Time (Los Angeles)</th><th>Recipient</th><th>Result</th><th>Message</th></tr>{history or '<tr><td colspan="4">No SMS sent yet.</td></tr>'}</table></div>
                 <p>Previewing does not send a message. New payment links last up to 7 days; an existing online checkout may expire sooner. Accepted means provider submission, not confirmed phone delivery.</p><a href="/family_payment/{batch_id}">Back to combined bill</a>''')
         finally:conn.close()
@@ -487,6 +534,31 @@ def install_family_billing(app, api):
         except Exception:
             conn.rollback();app.logger.exception('Combined bill management needs review for %s',batch_id)
             return error('Payment provider status could not be verified. Nothing was cancelled; retry status checking before trying again.',503)
+        finally:conn.close()
+
+    @app.route('/f/<token>/<kind>.pdf')
+    def family_guest_document(token,kind):
+        from flask import abort
+        from billing_documents import family_document,pdf_response
+        import base64
+        conn=connect()
+        try:
+            digest=hashlib.sha256(token.encode()).hexdigest()
+            link=conn.execute('SELECT batch_id,expires_at,pdf_version FROM family_payment_links WHERE token_hash=?',(digest,)).fetchone()
+            if not link or link[1]<=int(time.time()):abort(404)
+            session['family_guest_grant']=digest
+            cur=conn.cursor();batch=load(cur,link[0]);authorize(batch[1],link[0])
+            doc=family_document(cur,link[0])
+            if kind=='invoice' and link[2] and request.args.get('view')!='1':
+                row=cur.execute('SELECT pdf_base64 FROM billing_document_versions WHERE id=? AND document_key=? AND kind=?',(link[2],doc['number'],'invoice')).fetchone()
+                if not row:abort(404)
+                response=app.make_response(base64.b64decode(row[0]))
+                response.headers['Content-Type']='application/pdf'
+                response.headers['Content-Disposition']=f'{"inline" if request.args.get("inline")=="1" else "attachment"}; filename="H-Music-invoice-{doc["number"]}.pdf"'
+                response.headers['Cache-Control']='private, no-store';response.headers['Referrer-Policy']='no-referrer'
+                response.headers['X-Robots-Tag']='noindex, nofollow';response.headers['X-Content-Type-Options']='nosniff'
+                return response
+            response=pdf_response(doc,kind,cur);conn.commit();return response
         finally:conn.close()
 
     @app.route('/f/<token>')

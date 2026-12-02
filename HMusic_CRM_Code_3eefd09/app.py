@@ -6891,6 +6891,8 @@ def edit_invoice(invoice_id):
             ))
             # Ledger rows are component charges or payment history, not invoice totals.
             # The ledger view reads the invoice total directly from invoices.
+            if globals().get('render_invoice_documents'):
+                render_invoice_documents(cursor,invoice_id,'owner:edit-invoice')
             conn.commit()
             conn.close()
             return redirect(return_to)
@@ -6962,6 +6964,7 @@ def edit_invoice(invoice_id):
             <div class="shell">
                 <div class="head">
                     <h1>Edit Invoice</h1>
+                    <a href="/owner/invoice/{invoice_id}/documents">Invoice / receipt PDF versions</a>
                     <a href="/owner/invoice/{invoice_id}/reverse-payment">Reverse mistaken Paid / correction history</a>
                     <div class="sub">Manager can edit billing details from any billing view. Parents will see the updated amount when they open the invoice.</div>
                 </div>
@@ -21152,7 +21155,10 @@ def sync_invoice_allocations(cursor, invoice_id, student_name, invoice_amount, i
     WHERE invoice_id = ?
     ORDER BY id
     """, (invoice_id,))
-    return cursor.fetchall()
+    result=cursor.fetchall()
+    if globals().get('render_invoice_documents'):
+        render_invoice_documents(cursor,invoice_id)
+    return result
 
 
 def refresh_invoice_status_from_allocations(cursor, invoice_id):
@@ -21287,6 +21293,8 @@ def record_invoice_allocation_paid(cursor, allocation_id, payment_method, paymen
                 """, (f" | Course credits: {before:g} + {float(lessons_added):g} = {after:g}", payment_id, invoice_id))
 
 
+    if globals().get('render_invoice_documents'):
+        render_invoice_documents(cursor,invoice_id)
     return {
         "ok": True,
         "invoice_id": invoice_id,
@@ -25041,7 +25049,7 @@ def queue_direct_delivery(channel, destination, title, body, link_url, related_t
         conn.close()
 
 
-def send_email_delivery(destination, title, body, link_url, message_id=None):
+def send_email_delivery(destination, title, body, link_url, message_id=None, attachments=None):
     if not hmusic_is_real_email(destination):
         return False, "Email not sent: destination is missing or is an internal placeholder address."
     conn = sqlite3.connect("hmusic.db")
@@ -25095,6 +25103,11 @@ def send_email_delivery(destination, title, body, link_url, message_id=None):
             message.add_attachment(content, maintype="application", subtype="pdf", filename=filename)
     except Exception:
         return False, "Invoice PDF could not be prepared or access has changed. Review the invoice before resending."
+
+    for filename, content in attachments or []:
+        if not isinstance(content,bytes) or not content.startswith(b'%PDF') or len(content)>10*1024*1024:
+            return False, "Invoice attachment is invalid or too large."
+        message.add_attachment(content,maintype='application',subtype='pdf',filename=filename)
 
     if not smtp_security:
         smtp_security = "ssl" if smtp_port == 465 else "starttls"
@@ -25260,6 +25273,9 @@ def send_queued_email_now(queue_id, retry_failed=False):
     try:
         if related_type == "message" and related_id is not None:
             sent, response = send_email_delivery(destination, title, body, link_url, related_id)
+        elif related_type in ('payment_confirmation','payment_confirmation_share') and globals().get('payment_receipt_attachment'):
+            receipt_attachment=payment_receipt_attachment(destination,link_url)
+            sent,response=send_email_delivery(destination,title,body,link_url,attachments=[receipt_attachment])
         else:
             sent, response = send_email_delivery(destination, title, body, link_url)
     except smtplib.SMTPResponseException as exc:
@@ -50536,6 +50552,11 @@ def initialize_runtime_database():
     merge_known_duplicate_private_lesson_30()
     conn = sqlite3.connect("hmusic.db", timeout=15)
     conn.execute("SELECT 1").fetchone()
+    from billing_documents import ensure_document_schema
+    from family_billing import ensure_schema as ensure_family_document_schema
+    ensure_document_schema(conn.cursor())
+    ensure_family_document_schema(conn.cursor())
+    conn.commit()
     conn.close()
     app.logger.info(
         "Runtime database ready in %.1f ms",

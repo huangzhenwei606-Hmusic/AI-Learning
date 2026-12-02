@@ -100,7 +100,9 @@ def install_quick_pay(app, api):
             if not validate(link,row):abort(404)
             if snapshot(row)!=link['invoice_snapshot'] or cents(row[0])!=link['amount_cents']:abort(409)
             doc=invoice_document(cur,link['invoice_id'],link['parent_id'])
-            return pdf_response(doc,kind)
+            doc['payment_url']=api['public_url_for']('/p/'+token)
+            response=pdf_response(doc,kind,cur,owner=bool(api['require_owner']()))
+            conn.commit();return response
         finally:conn.close()
 
     def unavailable(message='This payment link is unavailable. Please contact H-Music for a new link.', status=409):
