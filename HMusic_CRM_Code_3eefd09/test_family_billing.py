@@ -259,12 +259,13 @@ class FamilyBillingTests(unittest.TestCase):
         self.assertEqual(client.post('/stripe/webhook',json=event).status_code,200);self.assertEqual(self.balances(),[7,7,9,8])
 
     def setup_guest_client(self):
-        self.conn.execute('CREATE TABLE parent_profiles(id INTEGER,parent_name TEXT,phone TEXT)')
-        self.conn.execute("INSERT INTO parent_profiles VALUES(1,'Parent','6505550100')");self.conn.commit()
+        self.conn.execute('CREATE TABLE parent_profiles(id INTEGER,parent_name TEXT,phone TEXT,email TEXT)')
+        self.conn.execute("INSERT INTO parent_profiles VALUES(1,'Parent','6505550100','parent@example.test')");self.conn.commit()
         client,api=self.setup_client()
         api.update(require_owner=lambda:session.get('owner',False),require_parent=lambda:False,
             hmusic_normalize_sms_phone=lambda p:'+16505550100' if p else None,
-            sms_config_status=lambda:(True,[]),send_sms_delivery=Mock(return_value=(True,'accepted')))
+            sms_config_status=lambda:(True,[]),send_sms_delivery=Mock(return_value=(True,'accepted')),
+            hmusic_is_real_email=lambda e:bool(e and '@' in e),send_email_delivery=Mock(return_value=(True,'SMTP accepted')))
         with client.session_transaction() as s:s.clear();s['owner']=True
         return client,api
 
@@ -272,6 +273,52 @@ class FamilyBillingTests(unittest.TestCase):
         response=client.post(f'/family_payment/{bid}/share',data={'action':'create'})
         self.assertEqual(response.status_code,200,response.text)
         return re.search(r'https://example.test/f/([A-Za-z0-9_-]+)',response.text)[1]
+
+    def test_optional_email_sends_same_link_and_breakdown_once(self):
+        bid=self.create(method='Stripe ACH');client,api=self.setup_guest_client()
+        token=self.guest_link(client,bid)
+        api['send_email_delivery'].assert_not_called()
+        for _ in range(2):
+            response=client.post(f'/family_payment/{bid}/share',data={'action':'send','token':token,'send_email':'1'})
+            self.assertEqual(response.status_code,200)
+        api['send_sms_delivery'].assert_called_once()
+        api['send_email_delivery'].assert_called_once()
+        destination,title,body,link=api['send_email_delivery'].call_args.args
+        self.assertEqual(destination,'parent@example.test')
+        self.assertEqual(link,'/f/'+token)
+        self.assertIn('Seth',body);self.assertIn('Valerie',body);self.assertIn('$1,550.00',body)
+        self.assertIn('SMTP accepted',response.text)
+
+    def test_sms_failure_does_not_hide_email_success_or_change_balances(self):
+        bid=self.create(method='Stripe ACH');client,api=self.setup_guest_client()
+        token=self.guest_link(client,bid)
+        api['send_sms_delivery'].side_effect=RuntimeError('timeout')
+        before=self.balances()
+        response=client.post(f'/family_payment/{bid}/share',data={'action':'send','token':token,'send_email':'1'})
+        self.assertEqual(response.status_code,200)
+        api['send_email_delivery'].assert_called_once()
+        self.assertIn('SMTP accepted',response.text)
+        self.assertEqual(self.conn.execute('SELECT sms_status,email_status FROM family_payment_links').fetchone(),('unconfirmed','accepted'))
+        self.assertEqual(self.balances(),before)
+
+    def test_email_unchecked_or_missing_never_sends(self):
+        bid=self.create(method='Stripe ACH');client,api=self.setup_guest_client()
+        token=self.guest_link(client,bid)
+        client.post(f'/family_payment/{bid}/share',data={'action':'send','token':token})
+        api['send_email_delivery'].assert_not_called()
+        self.conn.execute("UPDATE parent_profiles SET email='' WHERE id=1");self.conn.commit()
+        response=client.post(f'/family_payment/{bid}/share',data={'action':'send','token':token,'send_email':'1'})
+        self.assertEqual(response.status_code,400)
+        api['send_email_delivery'].assert_not_called()
+
+    def test_uncertain_email_is_recorded_and_not_retried(self):
+        bid=self.create(method='Stripe ACH');client,api=self.setup_guest_client()
+        token=self.guest_link(client,bid)
+        api['send_email_delivery'].side_effect=RuntimeError('timeout')
+        for _ in range(2):
+            client.post(f'/family_payment/{bid}/share',data={'action':'send','token':token,'send_email':'1'})
+        api['send_email_delivery'].assert_called_once()
+        self.assertEqual(self.conn.execute('SELECT email_status FROM family_payment_links').fetchone()[0],'unconfirmed')
 
     def test_guest_link_requires_token_and_is_scoped(self):
         bid=self.create(method='Stripe ACH');client,api=self.setup_guest_client()
