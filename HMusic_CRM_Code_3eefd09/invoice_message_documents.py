@@ -5,7 +5,7 @@ import re
 from html import escape
 from flask import abort, session, has_request_context
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
-from billing_documents import invoice_document, build_pdf, pdf_response
+from billing_documents import invoice_document, build_pdf, pdf_response, save_document
 
 MAX_AGE = 7 * 24 * 60 * 60
 
@@ -46,6 +46,9 @@ def install_invoice_message_documents(app, api):
                 abort(403)
             if destination is not None and str(email or '').strip().casefold() != destination.strip().casefold():
                 abort(403)
+            save_document(conn.cursor(),doc,'invoice','invoice-share')
+            if doc['paid']:save_document(conn.cursor(),doc,'receipt','invoice-share')
+            conn.commit()
             return doc
         finally:
             conn.close()
@@ -58,7 +61,12 @@ def install_invoice_message_documents(app, api):
         if len(set(matches)) != 1:
             abort(403)
         doc = load_token(matches[0], destination)
-        return f"H-Music-invoice-{doc['number']}.pdf", build_pdf(doc, 'invoice')
+        conn=api['sqlite3'].connect('hmusic.db')
+        try:
+            _,content=save_document(conn.cursor(),doc,'invoice','invoice-email')
+            conn.commit()
+            return f"H-Music-invoice-{doc['number']}.pdf",content
+        finally:conn.close()
 
     @app.route('/invoice-share/<token>/<kind>.pdf')
     def shared_invoice_document(token, kind):

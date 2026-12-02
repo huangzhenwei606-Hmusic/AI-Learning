@@ -70,6 +70,16 @@ class MessageEmailFormatTest(unittest.TestCase):
     def send(self,recipient='family@school.test',mid=10,link='/message_thread/7'):
         return self.api['send_email_delivery'](recipient,'New message from H-Music','Hello <family> & thanks!',link,mid)
 
+    def test_invoice_pdf_attachment_mime_and_invalid_attachment_blocks_send(self):
+        ok,_=self.api['send_email_delivery']('family@school.test','Invoice','Review bill','/f/test',attachments=[('Invoice-F1.pdf',b'%PDF-1.4 test')])
+        self.assertTrue(ok)
+        attachment=list(self.delivered[-1].iter_attachments())[0]
+        self.assertEqual(attachment.get_content_type(),'application/pdf')
+        self.assertEqual(attachment.get_payload(decode=True),b'%PDF-1.4 test')
+        count=len(self.delivered)
+        ok,_=self.api['send_email_delivery']('family@school.test','Invoice','Review bill','/f/test',attachments=[('Invoice.pdf',b'not PDF')])
+        self.assertFalse(ok);self.assertEqual(len(self.delivered),count)
+
     def test_exact_subject_clickable_full_link_and_uploaded_image_in_mime(self):
         before=self.sql('SELECT * FROM message_attachments')
         ok,_=self.send();self.assertTrue(ok)

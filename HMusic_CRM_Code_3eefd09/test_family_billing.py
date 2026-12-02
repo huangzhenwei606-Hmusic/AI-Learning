@@ -266,6 +266,9 @@ class FamilyBillingTests(unittest.TestCase):
         self.assertEqual(client.post('/stripe/webhook',json=event).status_code,200);self.assertEqual(self.balances(),[7,7,9,8])
 
     def setup_guest_client(self):
+        for column in ('created_at TEXT','due_date TEXT','coverage_title TEXT','coverage_class TEXT','coverage_start TEXT','coverage_note TEXT'):
+            self.conn.execute('ALTER TABLE invoices ADD COLUMN '+column)
+        self.conn.execute('ALTER TABLE enrollments ADD COLUMN duration REAL DEFAULT 30')
         self.conn.execute('CREATE TABLE parent_profiles(id INTEGER,parent_name TEXT,phone TEXT,email TEXT)')
         self.conn.execute("INSERT INTO parent_profiles VALUES(1,'Parent','6505550100','parent@example.test')");self.conn.commit()
         client,api=self.setup_client()
@@ -362,7 +365,7 @@ class FamilyBillingTests(unittest.TestCase):
         self.assertEqual(r.status_code,200)
         self.assertIn(body,r.text)
         self.assertIn('join(String.fromCharCode(10))',r.text)
-        self.assertEqual(api['send_sms_delivery'].call_args.args[2],body+'\n\nPay here:')
+        self.assertEqual(api['send_sms_delivery'].call_args.args[2],body+'\n\nInvoice PDF: https://example.test/f/'+token+'/invoice.pdf\n\nPay here:')
         self.assertEqual(self.conn.execute('SELECT sms_body FROM family_payment_links').fetchone()[0],body)
         client.post(f'/family_payment/{bid}/share',data={'action':'send','token':token,'sms_body':'Changed'})
         api['send_sms_delivery'].assert_called_once()

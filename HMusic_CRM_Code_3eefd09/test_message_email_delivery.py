@@ -31,6 +31,13 @@ class DeliveryTests(unittest.TestCase):
   def smtp(*args):
    calls.append(args);self.assertFalse(self.ns['send_queued_email_now'](q)[0]);return True,'ok'
   self.ns['send_email_delivery']=smtp;self.assertTrue(self.ns['send_queued_email_now'](q)[0]);self.assertFalse(self.ns['send_queued_email_now'](q)[0]);self.assertEqual(len(calls),1)
+ def test_confirmed_payment_email_gets_scoped_pdf_once(self):
+  pdf=('Receipt.pdf',b'%PDF test');self.ns['payment_receipt_attachment']=lambda d,l:pdf
+  calls=[]
+  self.ns['send_email_delivery']=lambda *a,**kw:(calls.append((a,kw)) or (True,'accepted'))
+  q=self.ns['queue_notification_delivery']('parent','1','Payment confirmed','Thanks','/parent_invoice/240','email',related_type='payment_confirmation_share',related_id=1)
+  self.assertTrue(self.ns['send_queued_email_now'](q)[0]);self.assertFalse(self.ns['send_queued_email_now'](q)[0])
+  self.assertEqual(calls[0][1]['attachments'],[pdf]);self.assertEqual(len(calls),1)
  def test_smtp_failure_recorded_without_touching_other_pending_mail(self):
   q=self.ns['queue_notification_delivery'];old=q('parent','1','old','body','/old','email');self.ns['send_email_delivery']=lambda *a:(False,'SMTP failed');self.notify(1);self.assertEqual(self.db.execute('SELECT status FROM notification_delivery_queue WHERE id=?',(old,)).fetchone()[0],'pending');self.assertEqual(self.db.execute("SELECT status FROM notification_delivery_queue WHERE related_id=1 AND channel='email'").fetchone()[0],'failed')
 if __name__=='__main__':unittest.main()
