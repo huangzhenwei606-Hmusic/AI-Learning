@@ -31,7 +31,7 @@ def save_document(cur, doc, kind='invoice', actor='automatic'):
     if kind not in ('invoice','receipt'): abort(404)
     if kind=='receipt' and not doc['paid']: abort(409)
     ensure_document_schema(cur)
-    frozen=dict(doc)
+    frozen=dict(doc,layout_version=2)
     # Invoice is the issued request; settlement changes belong on the receipt.
     if kind=='invoice':
         frozen.update(paid=False,paid_at=None,method='',status='unpaid',paid_amount=money(0))
@@ -162,7 +162,7 @@ def family_document(cur, batch_id):
 def build_pdf(doc, kind):
     if kind not in ('invoice','receipt'): abort(404)
     if kind=='receipt' and not doc['paid']: abort(409, 'Receipt is available only after payment is confirmed.')
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Flowable
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Flowable, KeepTogether
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.colors import HexColor
     from reportlab.pdfbase import pdfmetrics
@@ -194,7 +194,7 @@ def build_pdf(doc, kind):
                  f'Parent / payer: {doc["payer"] or "Guardian"}']:
         if text:story.append(p(text))
     if doc.get('share'):story.extend([Spacer(1,6),p('Amounts shown cover this payer\'s assigned share. Lesson quantities describe each course package.')])
-    story.append(Spacer(1,18))
+    story.append(Spacer(1,12))
     data=[[p('Student / Course',9,True),p('Lessons',9,True),p('Amount',9,True)]]
     for line in doc['lines']:
         course=line['course'] + (f' | {float(line["duration"]):g} min' if line.get('duration') else '')
@@ -205,8 +205,8 @@ def build_pdf(doc, kind):
         data.append([detail,p(f'{float(line["lessons"]):g}' if line.get('lessons') else '-'),p(f'${money(line["amount"]):,.2f}')])
     table=Table(data,colWidths=[364,60,100],repeatRows=1,splitInRow=1,hAlign='LEFT')
     table.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),HexColor('#f1f5f9')),('VALIGN',(0,0),(-1,-1),'TOP'),
-        ('LEFTPADDING',(0,0),(-1,-1),10),('RIGHTPADDING',(0,0),(-1,-1),10),('TOPPADDING',(0,0),(-1,-1),10),
-        ('BOTTOMPADDING',(0,0),(-1,-1),10),('LINEBELOW',(0,0),(-1,-1),.4,HexColor('#dce3ec'))]))
+        ('LEFTPADDING',(0,0),(-1,-1),10),('RIGHTPADDING',(0,0),(-1,-1),10),('TOPPADDING',(0,0),(-1,-1),8),
+        ('BOTTOMPADDING',(0,0),(-1,-1),8),('LINEBELOW',(0,0),(-1,-1),.4,HexColor('#dce3ec'))]))
     tuition=sum(money(x['amount']) for x in doc['lines'] if x.get('lessons'))
     fees=money(doc['total'])-tuition
     story.extend([table,Spacer(1,14),p(f'Tuition subtotal: ${tuition:,.2f}'),p(f'Fees / other charges: ${fees:,.2f}'),Spacer(1,5),p(f'{"Total paid" if kind=="receipt" else "Invoice total"}: ${money(doc["total"]):,.2f}',13,True)])
@@ -214,16 +214,21 @@ def build_pdf(doc, kind):
     story.extend([Spacer(1,5),p(f'Amount paid: ${paid_amount:,.2f}'),p(f'Balance due: ${max(money(0),money(doc['total'])-money(paid_amount)):,.2f}',11,True)])
     if doc['paid']:story.extend([Spacer(1,10),p(f'Payment method: {doc["method"] or "Not recorded"}')])
     elif kind=='invoice':
-        story.extend([Spacer(1,16),p('Payment options',11,True),p('Zelle: 6507977125'),
-                      p('Include the student name and invoice number. Do not pay again if payment is processing.',8)])
+        payment_text=[p('Payment options',11,True),p('Zelle: 6507977125'),
+                      p('Include the student name and invoice number. Do not pay again if payment is processing.',8)]
+        payment_block=payment_text
         if doc.get('payment_url'):
             from reportlab.graphics.barcode.qr import QrCodeWidget
             from reportlab.graphics.shapes import Drawing
             qr=QrCodeWidget(doc['payment_url']);bounds=qr.getBounds();size=bounds[2]-bounds[0]
             drawing=Drawing(72,72,transform=[72/size,0,0,72/size,0,0]);drawing.add(qr)
-            story.extend([Spacer(1,6),p('Pay securely online (link expires; contact H-Music if unavailable):',8),
-                          Paragraph('<link href="'+escape(doc['payment_url'],quote=True)+'" color="#2273ba">Open secure payment link</link>',style),drawing])
-    story.extend([Spacer(1,20),p('Thank you for your payment.' if kind=='receipt' else 'Keep this invoice for your records.',9,True)])
+            payment_text.extend([Spacer(1,6),p('Pay securely online (link expires; contact H-Music if unavailable):',8),
+                Paragraph('<link href="'+escape(doc['payment_url'],quote=True)+'" color="#2273ba">Open secure payment link</link>',style)])
+            payment_table=Table([[payment_text,drawing]],colWidths=[430,94],hAlign='LEFT')
+            payment_table.setStyle(TableStyle([('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),0),('RIGHTPADDING',(0,0),(-1,-1),8)]))
+            payment_block=[payment_table]
+        story.append(KeepTogether([Spacer(1,14),*payment_block,Spacer(1,12),p('Keep this invoice for your records.',9,True)]))
+    if kind=='receipt':story.extend([Spacer(1,20),p('Thank you for your payment.',9,True)])
     def footer(canvas, document):
         canvas.setFont('Helvetica',8);canvas.setFillColor(HexColor('#64748b'))
         canvas.drawString(44,25,doc['number']);canvas.drawRightString(568,25,f'Page {document.page}')
