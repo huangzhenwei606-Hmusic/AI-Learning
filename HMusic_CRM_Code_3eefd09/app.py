@@ -12627,12 +12627,25 @@ def room_availability():
 
     cursor.execute("""
     SELECT id, lesson_time, COALESCE(duration, 30), COALESCE(status, 'scheduled'),
-           COALESCE(room_id, 0), COALESCE(classroom, ''), COALESCE(location_id, 0)
+           COALESCE(room_id, 0), COALESCE(classroom, ''), COALESCE(location_id, 0),
+           COALESCE(teacher, '')
     FROM schedule
     WHERE lesson_date = ?
     ORDER BY lesson_time
     """, (selected_date,))
     lesson_rows = cursor.fetchall()
+    lesson_teachers = {lesson[0]: [lesson[7].strip()] if lesson[7].strip() else [] for lesson in lesson_rows}
+    if sqlite_table_exists(cursor, "group_session_teachers"):
+        cursor.execute("""
+        SELECT gt.schedule_id, gt.teacher_name
+        FROM group_session_teachers gt JOIN schedule s ON s.id = gt.schedule_id
+        WHERE s.lesson_date = ? ORDER BY gt.teacher_name
+        """, (selected_date,))
+        for lesson_id, teacher_name in cursor.fetchall():
+            teacher_name = (teacher_name or "").strip()
+            names = lesson_teachers.setdefault(lesson_id, [])
+            if teacher_name and teacher_name not in names:
+                names.append(teacher_name)
 
     conn.close()
 
@@ -12658,7 +12671,11 @@ def room_availability():
         return f"<html><body>{empty_content}<p><a href='/locations_rooms'>Locations & Rooms</a> <a href='/calendar'>Calendar</a></p></body></html>"
 
     room_count = len(rooms)
-    room_headers = "".join(f'<div class="ra-room-head">{escape(room[2] or "Room")}</div>' for room in rooms)
+    def room_identity_html(room):
+        return (f'<strong class="ra-room-name">{escape(room[2] or "Room")}</strong>'
+                f'<span class="ra-location-name">{escape(room[3] or "Location not set")}</span>')
+
+    room_headers = "".join(f'<div class="ra-room-head">{room_identity_html(room)}</div>' for room in rooms)
 
     def room_lesson_matches(room, lesson):
         room_id, location_id, room_name = room[0], room[1], room[2] or ""
@@ -12690,16 +12707,29 @@ def room_availability():
                 blocks.append({
                     "start": max(day_start, start),
                     "end": min(day_end, end),
+                    "teachers": lesson_teachers.get(lesson[0], []),
                 })
         return blocks
 
     room_blocks = {room[0]: lesson_blocks_for_room(room) for room in rooms}
 
-    def block_count(room_id, start, end):
-        return len([
+    def overlapping_blocks(room_id, start, end):
+        return [
             block for block in room_blocks.get(room_id, [])
             if max(start, block["start"]) < min(end, block["end"])
-        ])
+        ]
+
+    def teacher_label(room_id, start, end):
+        blocks = overlapping_blocks(room_id, start, end)
+        names = list(dict.fromkeys(name for block in blocks for name in block["teachers"]))
+        if not blocks:
+            return ""
+        if any(not block["teachers"] for block in blocks):
+            names.append("Teacher not assigned")
+        return ", ".join(names)
+
+    def block_count(room_id, start, end):
+        return len(overlapping_blocks(room_id, start, end))
 
     def block_status(room_id, start, end):
         count = block_count(room_id, start, end)
@@ -12735,11 +12765,17 @@ def room_availability():
                 continue
             status = block_status(room[0], start, end)
             top = top_for_minute(start)
-            height = max(2.2, top_for_minute(end) - top)
+            height = top_for_minute(end) - top
+            teachers = teacher_label(room[0], start, end)
+            time_range = f"{format_display_time(time_text_from_minutes(start))}-{format_display_time(time_text_from_minutes(end))}"
+            detail = f"{room[3]} · {room[2]} · {time_range} · {block_label(status)}" + (f" · {teachers}" if teachers else "")
+            compact = " compact" if end - start < 30 else ""
+            teacher_html = f'<b class="ra-teachers">{escape(teachers)}</b>' if teachers else ""
             intervals.append(f"""
-            <div class="ra-block {status}" style="top:{top:.3f}%;height:{height:.3f}%">
+            <div class="ra-block {status}{compact}" title="{escape(detail, quote=True)}" aria-label="{escape(detail, quote=True)}" tabindex="0" style="top:{top:.3f}%;height:{height:.3f}%">
                 <span>{block_label(status)}</span>
-                <small>{format_display_time(time_text_from_minutes(start))}-{format_display_time(time_text_from_minutes(end))}</small>
+                <small>{time_range}</small>
+                {teacher_html}
             </div>
             """)
         selection_top = top_for_minute(selected_start_minutes)
@@ -12764,12 +12800,13 @@ def room_availability():
             available_count += 1
         selected_rows += f"""
         <div class="ra-fit-row">
-            <div class="ra-fit-room">{escape(room[2] or "Room")}</div>
+            <div class="ra-fit-room">{room_identity_html(room)}</div>
             <div>
                 <div>{format_lesson_time_range(selected_start, selected_duration)}</div>
                 <small>{'Clear for full duration' if status == 'available' else 'Overlaps booking(s)' if status == 'booked' else 'Overlaps multiple bookings'}</small>
             </div>
             <span class="ra-fit-status {status}">{block_label(status)}</span>
+            {('<div class="ra-fit-teachers">In use by: ' + escape(teacher_label(room[0], selected_start_minutes, selected_end_minutes)) + '</div>') if status != 'available' else ''}
         </div>
         """
 
@@ -12795,17 +12832,24 @@ def room_availability():
         .ra-legend span{{height:26px;display:inline-flex;align-items:center;gap:6px;border:1px solid #d6dce6;border-radius:8px;background:#fff;padding:0 8px;color:#475467;font-size:11px;font-weight:750}}
         .ra-dot{{width:9px;height:9px;border-radius:999px;display:inline-block}}
         .ra-dot.available{{background:#16803c}}.ra-dot.booked{{background:#818b9b}}.ra-dot.conflict{{background:#b42318}}.ra-dot.closed{{background:#c7ced8}}
-        .room-avail-layout{{display:grid;grid-template-columns:minmax(0,1fr) 292px;min-height:650px}}
+        .room-avail-layout{{display:grid;grid-template-columns:minmax(0,1fr) 330px;min-height:650px}}
         .ra-timeline-wrap{{overflow:auto;border-right:1px solid #e3e7ee;background:#fff}}
         .ra-timeline{{min-width:{max(760, 66 + room_count * 158)}px;display:grid;grid-template-columns:66px repeat({room_count},minmax(150px,1fr));position:relative}}
-        .ra-time-head,.ra-room-head{{height:42px;position:sticky;top:0;z-index:4;background:#fff;border-bottom:1px solid #e5e9f0;border-right:1px solid #e5e9f0;padding:8px;font-size:12px;font-weight:850}}
+        .ra-time-head,.ra-room-head{{min-height:76px;position:sticky;top:0;z-index:4;background:#fff;border-bottom:1px solid #e5e9f0;border-right:1px solid #e5e9f0;padding:8px;font-size:11px;font-weight:650}}
+        .ra-room-name{{display:block;font-size:11px;font-weight:650;line-height:1.3;overflow-wrap:anywhere;white-space:normal}}
+        .ra-location-name{{display:block;margin-top:4px;font-size:10px;font-weight:500;line-height:1.3;color:#667085;overflow-wrap:anywhere;white-space:normal}}
         .ra-time-head{{left:0;z-index:5}}
         .ra-time-col{{position:sticky;left:0;z-index:2;background:#fbfcfd;border-right:1px solid #e5e9f0}}
-        .ra-time-mark{{height:52px;border-bottom:1px solid #edf0f5;padding:6px 7px 0 0;text-align:right;color:#697487;font-size:11px;font-weight:750}}
-        .ra-room-col{{position:relative;height:624px;border-right:1px solid #e5e9f0;background:linear-gradient(#edf0f5 1px,transparent 1px) 0 0/100% 52px,linear-gradient(#f4f6f9 1px,transparent 1px) 0 26px/100% 52px,#fff}}
-        .ra-block{{position:absolute;left:7px;right:7px;border-radius:5px;border:1px solid transparent;padding:4px 7px;display:flex;flex-direction:column;justify-content:center;overflow:hidden;font-size:11px;line-height:1.14;font-weight:850;z-index:2}}
+        .ra-time-mark{{height:96px;border-bottom:1px solid #edf0f5;padding:6px 7px 0 0;text-align:right;color:#697487;font-size:11px;font-weight:750}}
+        .ra-room-col{{position:relative;height:1152px;border-right:1px solid #e5e9f0;background:linear-gradient(#edf0f5 1px,transparent 1px) 0 0/100% 96px,linear-gradient(#f4f6f9 1px,transparent 1px) 0 48px/100% 96px,#fff}}
+        .ra-block{{position:absolute;left:7px;right:7px;border-radius:5px;border:1px solid transparent;padding:2px 5px;display:flex;flex-direction:column;justify-content:center;overflow:hidden;font-size:9px;line-height:1.15;font-weight:650;z-index:2}}
         .ra-block span,.ra-block small{{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
-        .ra-block small{{margin-top:2px;font-size:10px;font-weight:750;opacity:.82}}
+        .ra-block small{{margin-top:1px;font-size:9px;font-weight:500;opacity:.82}}
+        .ra-teachers{{display:block;margin-top:1px;font-size:10px;font-weight:650;line-height:1.2;overflow-wrap:anywhere}}
+        .ra-block.compact span,.ra-block.compact small{{display:none}}
+        .ra-block.compact.available span{{display:block}}
+        .ra-block.compact .ra-teachers{{margin:0;font-size:10px}}
+        .ra-block:focus{{outline:2px solid #2563eb;outline-offset:-2px;z-index:3}}
         .ra-block.available{{background:#e9f8ef;border-color:#bee8cb;color:#16803c}}
         .ra-block.booked{{background:#eef1f5;border-color:#d3dae4;color:#465163}}
         .ra-block.conflict{{background:#fff0ef;border-color:#f4aaa3;color:#b42318}}
@@ -12814,8 +12858,8 @@ def room_availability():
         .ra-panel{{background:#fff;border:1px solid #e1e6ee;border-radius:8px;overflow:hidden;margin-bottom:12px}}
         .ra-panel-head{{padding:11px 12px;border-bottom:1px solid #e8ecf2}}
         .ra-panel-head strong{{display:block;font-size:13px}}.ra-panel-head span{{display:block;margin-top:3px;color:#667085;font-size:11px}}
-        .ra-fit-row{{display:grid;grid-template-columns:46px minmax(0,1fr) auto;gap:8px;align-items:center;padding:9px 12px;border-bottom:1px solid #eef1f5;font-size:12px}}
-        .ra-fit-row:last-child{{border-bottom:0}}.ra-fit-room{{font-weight:850}}.ra-fit-row small{{display:block;color:#667085;font-size:11px;margin-top:2px}}
+        .ra-fit-row{{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start;padding:10px 12px;border-bottom:1px solid #eef1f5;font-size:12px}}
+        .ra-fit-row:last-child{{border-bottom:0}}.ra-fit-room{{grid-column:1;min-width:0}}.ra-fit-row>div:nth-child(2){{grid-column:1;min-width:0;font-size:11px}}.ra-fit-status{{grid-column:2;grid-row:1 / span 2}}.ra-fit-teachers{{grid-column:1 / -1;font-size:11px;line-height:1.4;overflow-wrap:anywhere}}.ra-fit-row small{{display:block;color:#667085;font-size:11px;margin-top:2px}}
         .ra-fit-status{{border-radius:999px;padding:3px 7px;font-size:10px;font-weight:850;text-transform:uppercase;white-space:nowrap}}
         .ra-fit-status.available{{background:#e9f8ef;color:#16803c}}.ra-fit-status.booked{{background:#eef1f5;color:#536173}}.ra-fit-status.conflict{{background:#fff0ef;color:#b42318}}
         .ra-note{{padding:10px 12px;color:#344054;font-size:12px;line-height:1.45}}.ra-note b{{color:#111827}}
@@ -12827,7 +12871,7 @@ def room_availability():
             <div class="room-avail-top">
                 <div class="room-avail-title">
                     <h1>Room Availability</h1>
-                    <p>Status-only room calendar. No student, teacher, or course details are shown.</p>
+                    <p>Room availability by location, with teachers shown on occupied time slots.</p>
                 </div>
                 <div class="room-avail-actions">
                     <a class="ra-btn" href="{back_href}">Back</a>
@@ -12895,6 +12939,7 @@ def room_availability():
     <html>
     <head>
         <title>Room Availability</title>
+        <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
     </head>
     <body style="margin:0;background:#f6f7f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:20px">
