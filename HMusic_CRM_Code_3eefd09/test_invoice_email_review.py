@@ -70,6 +70,16 @@ class EmailReviewTests(unittest.TestCase):
  def test_split_payer_body_uses_assigned_share(self):
   with self.connect() as c:c.execute('UPDATE invoice_allocations SET amount=400')
   self.draft();self.assertIn('$400.00',self.rows('SELECT body FROM invoice_email_reviews')[0][0])
+ def test_pdf_preparation_failure_always_closes_database_connection(self):
+  from werkzeug.exceptions import NotFound
+  closed=[]
+  class TrackedConnection(sqlite3.Connection):
+   def close(inner):closed.append(True);super().close()
+  self.ns['sqlite3']=SimpleNamespace(connect=lambda *a:sqlite3.connect(self.path,factory=TrackedConnection))
+  def fail(*args):raise NotFound()
+  self.ns['invoice_document_token']=fail
+  self.assertEqual(self.client.get('/send_invoice_payment_reminder/326').status_code,404)
+  self.assertEqual(len(closed),1);self.ns['send_queued_email_now'].assert_not_called()
  def test_initial_click_get_and_review_never_send_or_queue(self):
   self.assertEqual(self.client.get('/send_invoice_payment_reminder/326').status_code,200)
   rid=self.draft();r=self.reviewed(rid)
