@@ -6294,7 +6294,7 @@ def student_detail(name):
             reminder_html = f"""
             <form class="inline-pay-form" method="POST" action="/send_invoice_payment_reminder/{invoice_id}">
                 <input type="hidden" name="return_to" value="/student/{student_url_name}#payments">
-                <button type="submit">Review Email reminder</button>
+                <button type="submit">Review Email / Message reminder</button>
             </form>
             """
             if reminder_sent_at or reminder_count:
@@ -7125,9 +7125,10 @@ def send_invoice_payment_reminder(invoice_id):
             ORDER BY p.id DESC
             LIMIT 1
             """, (invoice_id,student_name))
-            parent = cursor.fetchone()
+            fallback_parent = cursor.fetchone()
+            if fallback_parent:parent=fallback_parent
 
-        if not parent or not hmusic_is_real_email(parent[2]):
+        if not parent:
             conn.close()
             return reminder_redirect("no_email")
 
@@ -7171,6 +7172,22 @@ def send_invoice_payment_reminder(invoice_id):
         if preview is not None:
             conn.close()
             return preview
+        channels=cursor.execute('SELECT send_email,send_message FROM invoice_email_reviews WHERE id=?',(review_id,)).fetchone()
+        if channels[1]:
+            conn.commit()
+            thread_id=get_or_create_message_thread(
+                title,student_name=student_name,parent_id=parent_id,thread_type='tuition_invoice',
+                related_type=f'invoice_reminder_parent_{parent_id}',related_id=invoice_id)
+            message_id=add_message(thread_id,'owner','H-Music','parent',body)
+            cursor.execute('UPDATE invoice_email_reviews SET message_id=? WHERE id=?',(message_id,review_id))
+            conn.commit()
+            create_notification('parent',str(parent_id),title,body,f'/message_thread/{thread_id}',
+                related_type='invoice_payment_reminder',related_id=invoice_id,queue_delivery=False)
+        if not channels[0]:
+            cursor.execute('UPDATE invoices SET payment_reminder_count=?,payment_reminder_sent_at=? WHERE id=?',
+                (int(reminder_count or 0)+1,now,invoice_id))
+            conn.commit()
+            return redirect(f'/message_thread/{thread_id}')
         cursor.execute("""
         INSERT INTO notification_delivery_queue (
             user_role,
@@ -7231,16 +7248,17 @@ def send_invoice_payment_reminder(invoice_id):
             )
 
         try:
-            create_notification(
-                "parent",
-                str(parent_id),
-                "H-Music payment reminder",
-                f"{student_name} has a tuition invoice ready for payment.",
-                f"/parent_invoice/{invoice_id}",
-                related_type="invoice_payment_reminder",
-                related_id=invoice_id,
-                queue_delivery=False
-            )
+            if not channels[1]:
+                create_notification(
+                    "parent",
+                    str(parent_id),
+                    "H-Music payment reminder",
+                    f"{student_name} has a tuition invoice ready for payment.",
+                    f"/parent_invoice/{invoice_id}",
+                    related_type="invoice_payment_reminder",
+                    related_id=invoice_id,
+                    queue_delivery=False
+                )
         except Exception:
             app.logger.exception(
                 "Invoice reminder in-app notification failed invoice_id=%s parent_id=%s",
@@ -19215,7 +19233,7 @@ def invoices():
             action_html += f"""
             <form class="inline-action-form" method="POST" action="/send_invoice_payment_reminder/{invoice_id}">
                 <input type="hidden" name="return_to" value="/invoices">
-                <button class="row-action reminder" type="submit">Review Email reminder</button>
+                <button class="row-action reminder" type="submit">Review Email / Message reminder</button>
             </form>
             """
             action_html += f'<a class="row-action primary" href="/pay_invoice/{invoice_id}">Mark Paid</a>'
@@ -22166,7 +22184,7 @@ def parent_admin(parent_id):
             reminder_action = f"""
                 <form method="POST" action="/send_invoice_payment_reminder/{invoice_id}" class="inline-form">
                     <input type="hidden" name="return_to" value="/parent_admin/{parent[0]}">
-                    <button class="button compact" type="submit">Review Email reminder</button>
+                    <button class="button compact" type="submit">Review Email / Message reminder</button>
                 </form>
             """
         family_invoice_rows += f"""

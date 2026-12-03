@@ -36,7 +36,7 @@ class EmailReviewTests(unittest.TestCase):
     hmusic_invoice_notice_context=lambda *a:dict(due_date='Dec 3, 2026',lesson_count='10',coverage='Piano from Dec 5'),
     hmusic_render_message_template=lambda k,f,c,fallback:fallback,parent_has_student_permission=lambda *a:True,
     sync_invoice_allocations=Mock(),invoice_document_token=lambda *a:'signed-test',send_queued_email_now=Mock(return_value=(True,'accepted')),
-    create_notification=Mock(),app=self.app)
+    create_notification=Mock(),get_or_create_message_thread=Mock(return_value=10),add_message=Mock(return_value=20),app=self.app)
   node=next(n for n in ast.parse(Path('app.py').read_text()).body if isinstance(n,ast.FunctionDef) and n.name=='send_invoice_payment_reminder');node.decorator_list=[]
   exec(compile(ast.Module(body=[node],type_ignores=[]),'app.py','exec'),self.ns)
   self.app.add_url_rule('/send_invoice_payment_reminder/<int:invoice_id>',view_func=self.ns['send_invoice_payment_reminder'],methods=['GET','POST'])
@@ -80,6 +80,38 @@ class EmailReviewTests(unittest.TestCase):
   self.ns['invoice_document_token']=fail
   self.assertEqual(self.client.get('/send_invoice_payment_reminder/326').status_code,404)
   self.assertEqual(len(closed),1);self.ns['send_queued_email_now'].assert_not_called()
+ def message_review(self,rid,email=False):
+  return self.post(rid,'review',email_subject='Reminder subject',email_body='Reviewed reminder body.',channels_present='1',send_message='1',**({'send_email':'1'} if email else {}))
+ def test_message_only_review_and_confirmation_do_not_queue_or_send_email(self):
+  rid=self.draft();r=self.message_review(rid)
+  self.assertEqual(r.status_code,200);self.assertIn(b'Message preview',r.data);self.assertIn(b'Confirm and send Message',r.data)
+  self.ns['add_message'].assert_not_called();self.ns['send_queued_email_now'].assert_not_called()
+  response=self.post(rid,'confirm_send',send_email='1')
+  self.assertEqual(response.status_code,302);self.assertEqual(response.location,'/message_thread/10')
+  self.ns['send_queued_email_now'].assert_not_called();self.assertEqual(self.rows('SELECT * FROM notification_delivery_queue'),[])
+  self.ns['add_message'].assert_called_once()
+  args=self.ns['add_message'].call_args.args;self.assertEqual(args[:4],(10,'owner','H-Music','parent'));self.assertIn('Reviewed reminder body.',args[4]);self.assertIn('/invoice-share/',args[4])
+  self.assertFalse(self.ns['create_notification'].call_args.kwargs['queue_delivery'])
+  self.assertEqual(self.post(rid,'confirm_send').status_code,409);self.ns['add_message'].assert_called_once()
+ def test_both_channels_are_reviewed_and_submit_once(self):
+  rid=self.draft();r=self.message_review(rid,email=True)
+  self.assertIn(b'Email HTML preview',r.data);self.assertIn(b'Message preview',r.data)
+  self.post(rid,'confirm_send');self.post(rid,'confirm_send')
+  self.ns['send_queued_email_now'].assert_called_once();self.ns['add_message'].assert_called_once();self.ns['create_notification'].assert_called_once()
+  kwargs=self.ns['get_or_create_message_thread'].call_args.kwargs
+  self.assertEqual(kwargs['parent_id'],1);self.assertEqual(kwargs['related_type'],'invoice_reminder_parent_1')
+ def test_channel_changes_require_review_and_confirm_ignores_hidden_channel_tampering(self):
+  rid=self.draft();self.reviewed(rid)
+  self.post(rid,'confirm_send',send_message='1',channels_present='1')
+  self.ns['add_message'].assert_not_called();self.ns['send_queued_email_now'].assert_called_once()
+  rid=self.draft();self.reviewed(rid)
+  r=self.post(rid,'review_channels',channels_present='1',send_message='1')
+  self.assertIn(b'Confirm and send Message',r.data);self.assertEqual(self.rows('SELECT send_email,send_message FROM invoice_email_reviews WHERE id=?',(rid,)),[(0,1)])
+ def test_no_channels_are_rejected_and_email_missing_defaults_to_message(self):
+  rid=self.draft();self.assertEqual(self.post(rid,'review',channels_present='1',email_subject='Subject',email_body='Body').status_code,400)
+  with self.connect() as c:c.execute("UPDATE parent_profiles SET email=''")
+  rid=self.draft();self.assertEqual(self.rows('SELECT send_email,send_message FROM invoice_email_reviews WHERE id=?',(rid,)),[(0,1)])
+  self.assertEqual(self.post(rid,'review',channels_present='1',send_email='1',email_subject='S',email_body='Body').status_code,400)
  def test_initial_click_get_and_review_never_send_or_queue(self):
   self.assertEqual(self.client.get('/send_invoice_payment_reminder/326').status_code,200)
   rid=self.draft();r=self.reviewed(rid)
