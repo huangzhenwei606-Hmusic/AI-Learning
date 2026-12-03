@@ -16,6 +16,8 @@ class EmailReviewTests(unittest.TestCase):
   self.path=Path(self.tmp.name)/'db'
   with self.connect() as c:
    c.executescript('''CREATE TABLE invoices(id INTEGER PRIMARY KEY,student_name,amount,status,charge_lessons,due_date,payment_methods,coverage_title,coverage_class,coverage_start,coverage_note,invoice_type,enrollment_id,payment_reminder_count DEFAULT 0,payment_reminder_sent_at);
+   CREATE TABLE invoice_allocations(invoice_id,parent_id,amount,status);
+   INSERT INTO invoice_allocations VALUES(326,1,825,'unpaid');
    CREATE TABLE enrollments(id,course_type_name,teacher_name);
    CREATE TABLE parent_profiles(id,parent_name,email,active);
    CREATE TABLE parent_students(id,parent_id,student_name,active);
@@ -33,7 +35,7 @@ class EmailReviewTests(unittest.TestCase):
     public_url_for=lambda p:'https://example.test'+p,hmusic_money=lambda x:f'{x:.2f}',hmusic_is_real_email=lambda e:'@' in e,
     hmusic_invoice_notice_context=lambda *a:dict(due_date='Dec 3, 2026',lesson_count='10',coverage='Piano from Dec 5'),
     hmusic_render_message_template=lambda k,f,c,fallback:fallback,parent_has_student_permission=lambda *a:True,
-    invoice_document_token=lambda *a:'signed-test',send_queued_email_now=Mock(return_value=(True,'accepted')),
+    sync_invoice_allocations=Mock(),invoice_document_token=lambda *a:'signed-test',send_queued_email_now=Mock(return_value=(True,'accepted')),
     create_notification=Mock(),app=self.app)
   node=next(n for n in ast.parse(Path('app.py').read_text()).body if isinstance(n,ast.FunctionDef) and n.name=='send_invoice_payment_reminder');node.decorator_list=[]
   exec(compile(ast.Module(body=[node],type_ignores=[]),'app.py','exec'),self.ns)
@@ -41,14 +43,33 @@ class EmailReviewTests(unittest.TestCase):
   self.client=self.app.test_client()
   with self.client.session_transaction() as s:s['owner']=True
  def connect(self,*a):return sqlite3.connect(self.path)
- def rows(self,query):
-  with self.connect() as c:return c.execute(query).fetchall()
+ def rows(self,query,args=()):
+  with self.connect() as c:return c.execute(query,args).fetchall()
  def draft(self):
   r=self.client.post('/send_invoice_payment_reminder/326',data={'return_to':'/parent_admin/1'})
   self.assertEqual(r.status_code,200);self.assertIn(b'Email body',r.data)
   return self.rows('SELECT id FROM invoice_email_reviews ORDER BY rowid DESC')[0][0]
  def post(self,rid,action,**kw):return self.client.post('/send_invoice_payment_reminder/326',data=dict(review_id=rid,email_action=action,**kw))
  def reviewed(self,rid):return self.post(rid,'review',email_subject='Reviewed subject',email_body='Reviewed parent email body.')
+ def test_new_invoice_initializes_payer_share_before_pdf_preview(self):
+  with self.connect() as c:c.execute('DELETE FROM invoice_allocations')
+  def initialize(cur,iid,student,amount,status):cur.execute("INSERT INTO invoice_allocations VALUES(?,?,?,'unpaid')",(iid,1,amount))
+  def token(cur,iid,pid):
+   row=cur.execute('SELECT amount FROM invoice_allocations WHERE invoice_id=? AND parent_id=?',(iid,pid)).fetchone()
+   self.assertEqual(row,(825,));return 'signed-test'
+  self.ns.update(sync_invoice_allocations=initialize,invoice_document_token=token)
+  self.draft();self.assertEqual(self.rows('SELECT amount FROM invoice_allocations'),[(825,)])
+  self.assertEqual(self.rows('SELECT * FROM notification_delivery_queue'),[])
+ def test_duplicate_contact_uses_actual_assigned_payer_without_merging_accounts(self):
+  with self.connect() as c:
+   c.execute("INSERT INTO parent_profiles VALUES(2,'Other contact','other@example.test',1)")
+   c.execute("INSERT INTO parent_students VALUES(2,2,'Student',1)")
+   c.execute("UPDATE students SET parent_email=''")
+  rid=self.draft();self.assertEqual(self.rows('SELECT parent_id,destination FROM invoice_email_reviews WHERE id=?',(rid,)),[(1,'parent@example.test')])
+  self.assertEqual(self.rows('SELECT count(*) FROM parent_profiles'),[(2,)])
+ def test_split_payer_body_uses_assigned_share(self):
+  with self.connect() as c:c.execute('UPDATE invoice_allocations SET amount=400')
+  self.draft();self.assertIn('$400.00',self.rows('SELECT body FROM invoice_email_reviews')[0][0])
  def test_initial_click_get_and_review_never_send_or_queue(self):
   self.assertEqual(self.client.get('/send_invoice_payment_reminder/326').status_code,200)
   rid=self.draft();r=self.reviewed(rid)
