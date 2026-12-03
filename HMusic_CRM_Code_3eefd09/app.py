@@ -7085,9 +7085,15 @@ def send_invoice_payment_reminder(invoice_id):
         conn.close()
         return reminder_redirect("paid")
 
+    cursor.execute('SELECT 1 FROM invoice_allocations WHERE invoice_id=? LIMIT 1',(invoice_id,))
+    if not cursor.fetchone():
+        sync_invoice_allocations(cursor,invoice_id,student_name,amount,status)
+
     cursor.execute("""
     SELECT p.id, COALESCE(p.parent_name, ''), COALESCE(p.email, '')
     FROM parent_profiles p
+    JOIN invoice_allocations ia ON ia.parent_id=p.id AND ia.invoice_id=?
+        AND COALESCE(ia.status,'unpaid') NOT IN ('paid','processing','pending_confirmation')
     JOIN parent_students ps ON ps.parent_id = p.id
     LEFT JOIN students s ON LOWER(TRIM(s.name)) = LOWER(TRIM(ps.student_name))
     WHERE LOWER(TRIM(ps.student_name)) = LOWER(TRIM(?))
@@ -7103,19 +7109,21 @@ def send_invoice_payment_reminder(invoice_id):
         END,
         ps.id DESC
     LIMIT 1
-    """, (student_name,))
+    """, (invoice_id,student_name))
     parent = cursor.fetchone()
 
     if not parent or not hmusic_is_real_email(parent[2]):
         cursor.execute("""
         SELECT p.id, COALESCE(p.parent_name, ''), COALESCE(p.email, '')
         FROM parent_profiles p
+        JOIN invoice_allocations ia ON ia.parent_id=p.id AND ia.invoice_id=?
+            AND COALESCE(ia.status,'unpaid') NOT IN ('paid','processing','pending_confirmation')
         JOIN students s ON LOWER(TRIM(COALESCE(s.parent_email, ''))) = LOWER(TRIM(COALESCE(p.email, '')))
         WHERE LOWER(TRIM(s.name)) = LOWER(TRIM(?))
         AND COALESCE(p.active, 1) = 1
         ORDER BY p.id DESC
         LIMIT 1
-        """, (student_name,))
+        """, (invoice_id,student_name))
         parent = cursor.fetchone()
 
     if not parent or not hmusic_is_real_email(parent[2]):
@@ -7123,10 +7131,14 @@ def send_invoice_payment_reminder(invoice_id):
         return reminder_redirect("no_email")
 
     parent_id, _, parent_email = parent
+    cursor.execute('SELECT amount FROM invoice_allocations WHERE invoice_id=? AND parent_id=?',(invoice_id,parent_id))
+    assigned=cursor.fetchone()
+    amount=assigned[0]
+    notice_invoice=list(invoice[:14]);notice_invoice[2]=amount
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
     invoice_link = public_url_for(f"/parent_invoice/{invoice_id}")
     reminder_context = hmusic_invoice_notice_context(
-        invoice[:14],
+        notice_invoice,
         (parent[0], parent[1], parent[2], ""),
         invoice_link,
     )
