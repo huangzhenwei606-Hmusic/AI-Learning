@@ -6294,7 +6294,7 @@ def student_detail(name):
             reminder_html = f"""
             <form class="inline-pay-form" method="POST" action="/send_invoice_payment_reminder/{invoice_id}">
                 <input type="hidden" name="return_to" value="/student/{student_url_name}#payments">
-                <button type="submit">Review Email / Message reminder</button>
+                <button type="submit">Review Email / SMS reminder</button>
             </form>
             """
             if reminder_sent_at or reminder_count:
@@ -7172,22 +7172,26 @@ def send_invoice_payment_reminder(invoice_id):
         if preview is not None:
             conn.close()
             return preview
-        channels=cursor.execute('SELECT send_email,send_message FROM invoice_email_reviews WHERE id=?',(review_id,)).fetchone()
+        channels=cursor.execute('SELECT send_email,send_sms,sms_body FROM invoice_email_reviews WHERE id=?',(review_id,)).fetchone()
         if channels[1]:
+            phone=cursor.execute('SELECT phone FROM parent_profiles WHERE id=?',(parent_id,)).fetchone()
+            destination=hmusic_normalize_sms_phone(phone[0] if phone else '')
+            cursor.execute("""INSERT INTO notification_delivery_queue
+                (user_role,user_key,channel,destination,title,body,link_url,related_type,related_id,status,created_at)
+                VALUES(?,?,'sms',?,?,?,?, 'invoice_payment_reminder',?,'pending',?)""",
+                ('parent',str(parent_id),destination,title,channels[2],invoice_link,invoice_id,now))
+            sms_queue_id=cursor.lastrowid
+            cursor.execute('UPDATE invoice_email_reviews SET sms_queue_id=? WHERE id=?',(sms_queue_id,review_id))
             conn.commit()
-            thread_id=get_or_create_message_thread(
-                title,student_name=student_name,parent_id=parent_id,thread_type='tuition_invoice',
-                related_type=f'invoice_reminder_parent_{parent_id}',related_id=invoice_id)
-            message_id=add_message(thread_id,'owner','H-Music','parent',body)
-            cursor.execute('UPDATE invoice_email_reviews SET message_id=? WHERE id=?',(message_id,review_id))
-            conn.commit()
-            create_notification('parent',str(parent_id),title,body,f'/message_thread/{thread_id}',
-                related_type='invoice_payment_reminder',related_id=invoice_id,queue_delivery=False)
-        if not channels[0]:
-            cursor.execute('UPDATE invoices SET payment_reminder_count=?,payment_reminder_sent_at=? WHERE id=?',
-                (int(reminder_count or 0)+1,now,invoice_id))
-            conn.commit()
-            return redirect(f'/message_thread/{thread_id}')
+            try:
+                sms_sent,sms_result=send_queued_sms_now(sms_queue_id)
+            except Exception:
+                sms_sent=False;sms_result='SMS result unavailable; review delivery records before retrying.'
+            if not channels[0]:
+                cursor.execute('UPDATE invoices SET payment_reminder_count=?,payment_reminder_sent_at=CASE WHEN ? THEN ? ELSE payment_reminder_sent_at END WHERE id=?',
+                    (int(reminder_count or 0)+1,int(sms_sent),now,invoice_id))
+                conn.commit()
+                return reminder_redirect('sent' if sms_sent else 'failed',str(sms_result))
         cursor.execute("""
         INSERT INTO notification_delivery_queue (
             user_role,
@@ -7248,17 +7252,16 @@ def send_invoice_payment_reminder(invoice_id):
             )
 
         try:
-            if not channels[1]:
-                create_notification(
-                    "parent",
-                    str(parent_id),
-                    "H-Music payment reminder",
-                    f"{student_name} has a tuition invoice ready for payment.",
-                    f"/parent_invoice/{invoice_id}",
-                    related_type="invoice_payment_reminder",
-                    related_id=invoice_id,
-                    queue_delivery=False
-                )
+            create_notification(
+                "parent",
+                str(parent_id),
+                "H-Music payment reminder",
+                f"{student_name} has a tuition invoice ready for payment.",
+                f"/parent_invoice/{invoice_id}",
+                related_type="invoice_payment_reminder",
+                related_id=invoice_id,
+                queue_delivery=False
+            )
         except Exception:
             app.logger.exception(
                 "Invoice reminder in-app notification failed invoice_id=%s parent_id=%s",
@@ -19233,7 +19236,7 @@ def invoices():
             action_html += f"""
             <form class="inline-action-form" method="POST" action="/send_invoice_payment_reminder/{invoice_id}">
                 <input type="hidden" name="return_to" value="/invoices">
-                <button class="row-action reminder" type="submit">Review Email / Message reminder</button>
+                <button class="row-action reminder" type="submit">Review Email / SMS reminder</button>
             </form>
             """
             action_html += f'<a class="row-action primary" href="/pay_invoice/{invoice_id}">Mark Paid</a>'
@@ -22184,7 +22187,7 @@ def parent_admin(parent_id):
             reminder_action = f"""
                 <form method="POST" action="/send_invoice_payment_reminder/{invoice_id}" class="inline-form">
                     <input type="hidden" name="return_to" value="/parent_admin/{parent[0]}">
-                    <button class="button compact" type="submit">Review Email / Message reminder</button>
+                    <button class="button compact" type="submit">Review Email / SMS reminder</button>
                 </form>
             """
         family_invoice_rows += f"""

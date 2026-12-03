@@ -20,7 +20,7 @@ CHECKS = {
     "transactional email account": 'HMUSIC_TRANSACTIONAL_EMAIL = "info@h-musicandarts.com"',
     "transactional sender enforcement": 'smtp_user.casefold() != HMUSIC_TRANSACTIONAL_EMAIL.casefold()',
     "transactional from header": 'message["From"] = HMUSIC_TRANSACTIONAL_EMAIL',
-    "invoice reminder action": "Review Email / Message reminder",
+    "invoice reminder action": "Review Email / SMS reminder",
     "manual parent notification center": '@app.route("/notification_center", methods=["GET", "POST"])',
     "manual notification channel permissions": 'set(request.form.getlist("channels"))',
     "manual invoice notification action": "Send selected channels",
