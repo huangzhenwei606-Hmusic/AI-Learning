@@ -7048,208 +7048,212 @@ def send_invoice_payment_reminder(invoice_id):
         return redirect(return_to)
 
     conn = sqlite3.connect("hmusic.db")
-    cursor = conn.cursor()
-    if request.form.get('email_action')=='confirm_send':
-        cursor.execute('UPDATE invoices SET status=status WHERE id=?',(invoice_id,))
-    cursor.execute("""
-    SELECT
-        i.id,
-        COALESCE(i.student_name, ''),
-        COALESCE(i.amount, 0),
-        COALESCE(i.status, 'unpaid'),
-        COALESCE(i.charge_lessons, 0),
-        COALESCE(i.due_date, ''),
-        COALESCE(i.payment_methods, ''),
-        COALESCE(i.coverage_title, ''),
-        COALESCE(i.coverage_class, ''),
-        COALESCE(i.coverage_start, ''),
-        COALESCE(i.coverage_note, ''),
-        COALESCE(i.invoice_type, 'invoice'),
-        COALESCE(e.course_type_name, ''),
-        COALESCE(e.teacher_name, ''),
-        COALESCE(i.payment_reminder_count, 0)
-    FROM invoices i
-    LEFT JOIN enrollments e ON e.id = i.enrollment_id
-    WHERE i.id = ?
-    """, (invoice_id,))
-    invoice = cursor.fetchone()
-    if not invoice:
-        conn.close()
-        return reminder_redirect("missing")
+    try:
+        cursor = conn.cursor()
+        if request.form.get('email_action')=='confirm_send':
+            cursor.execute('UPDATE invoices SET status=status WHERE id=?',(invoice_id,))
+        cursor.execute("""
+        SELECT
+            i.id,
+            COALESCE(i.student_name, ''),
+            COALESCE(i.amount, 0),
+            COALESCE(i.status, 'unpaid'),
+            COALESCE(i.charge_lessons, 0),
+            COALESCE(i.due_date, ''),
+            COALESCE(i.payment_methods, ''),
+            COALESCE(i.coverage_title, ''),
+            COALESCE(i.coverage_class, ''),
+            COALESCE(i.coverage_start, ''),
+            COALESCE(i.coverage_note, ''),
+            COALESCE(i.invoice_type, 'invoice'),
+            COALESCE(e.course_type_name, ''),
+            COALESCE(e.teacher_name, ''),
+            COALESCE(i.payment_reminder_count, 0)
+        FROM invoices i
+        LEFT JOIN enrollments e ON e.id = i.enrollment_id
+        WHERE i.id = ?
+        """, (invoice_id,))
+        invoice = cursor.fetchone()
+        if not invoice:
+            conn.close()
+            return reminder_redirect("missing")
 
-    student_name = invoice[1]
-    amount = invoice[2]
-    status = invoice[3]
-    reminder_count = invoice[14]
-    if str(status or "unpaid").lower() == "paid":
-        conn.close()
-        return reminder_redirect("paid")
+        student_name = invoice[1]
+        amount = invoice[2]
+        status = invoice[3]
+        reminder_count = invoice[14]
+        if str(status or "unpaid").lower() == "paid":
+            conn.close()
+            return reminder_redirect("paid")
 
-    cursor.execute('SELECT 1 FROM invoice_allocations WHERE invoice_id=? LIMIT 1',(invoice_id,))
-    if not cursor.fetchone():
-        sync_invoice_allocations(cursor,invoice_id,student_name,amount,status)
+        cursor.execute('SELECT 1 FROM invoice_allocations WHERE invoice_id=? LIMIT 1',(invoice_id,))
+        if not cursor.fetchone():
+            sync_invoice_allocations(cursor,invoice_id,student_name,amount,status)
 
-    cursor.execute("""
-    SELECT p.id, COALESCE(p.parent_name, ''), COALESCE(p.email, '')
-    FROM parent_profiles p
-    JOIN invoice_allocations ia ON ia.parent_id=p.id AND ia.invoice_id=?
-        AND COALESCE(ia.status,'unpaid') NOT IN ('paid','processing','pending_confirmation')
-    JOIN parent_students ps ON ps.parent_id = p.id
-    LEFT JOIN students s ON LOWER(TRIM(s.name)) = LOWER(TRIM(ps.student_name))
-    WHERE LOWER(TRIM(ps.student_name)) = LOWER(TRIM(?))
-    AND COALESCE(ps.active, 1) = 1
-    AND COALESCE(p.active, 1) = 1
-    ORDER BY
-        CASE
-            WHEN LOWER(TRIM(p.email)) = LOWER(TRIM(COALESCE(s.parent_email, '')))
-                 AND TRIM(COALESCE(s.parent_email, '')) != ''
-                 AND LOWER(TRIM(p.email)) NOT LIKE '%@hmusic.local' THEN 0
-            WHEN LOWER(TRIM(p.email)) NOT LIKE '%@hmusic.local' THEN 1
-            ELSE 2
-        END,
-        ps.id DESC
-    LIMIT 1
-    """, (invoice_id,student_name))
-    parent = cursor.fetchone()
-
-    if not parent or not hmusic_is_real_email(parent[2]):
         cursor.execute("""
         SELECT p.id, COALESCE(p.parent_name, ''), COALESCE(p.email, '')
         FROM parent_profiles p
         JOIN invoice_allocations ia ON ia.parent_id=p.id AND ia.invoice_id=?
             AND COALESCE(ia.status,'unpaid') NOT IN ('paid','processing','pending_confirmation')
-        JOIN students s ON LOWER(TRIM(COALESCE(s.parent_email, ''))) = LOWER(TRIM(COALESCE(p.email, '')))
-        WHERE LOWER(TRIM(s.name)) = LOWER(TRIM(?))
+        JOIN parent_students ps ON ps.parent_id = p.id
+        LEFT JOIN students s ON LOWER(TRIM(s.name)) = LOWER(TRIM(ps.student_name))
+        WHERE LOWER(TRIM(ps.student_name)) = LOWER(TRIM(?))
+        AND COALESCE(ps.active, 1) = 1
         AND COALESCE(p.active, 1) = 1
-        ORDER BY p.id DESC
+        ORDER BY
+            CASE
+                WHEN LOWER(TRIM(p.email)) = LOWER(TRIM(COALESCE(s.parent_email, '')))
+                     AND TRIM(COALESCE(s.parent_email, '')) != ''
+                     AND LOWER(TRIM(p.email)) NOT LIKE '%@hmusic.local' THEN 0
+                WHEN LOWER(TRIM(p.email)) NOT LIKE '%@hmusic.local' THEN 1
+                ELSE 2
+            END,
+            ps.id DESC
         LIMIT 1
         """, (invoice_id,student_name))
         parent = cursor.fetchone()
 
-    if not parent or not hmusic_is_real_email(parent[2]):
-        conn.close()
-        return reminder_redirect("no_email")
+        if not parent or not hmusic_is_real_email(parent[2]):
+            cursor.execute("""
+            SELECT p.id, COALESCE(p.parent_name, ''), COALESCE(p.email, '')
+            FROM parent_profiles p
+            JOIN invoice_allocations ia ON ia.parent_id=p.id AND ia.invoice_id=?
+                AND COALESCE(ia.status,'unpaid') NOT IN ('paid','processing','pending_confirmation')
+            JOIN students s ON LOWER(TRIM(COALESCE(s.parent_email, ''))) = LOWER(TRIM(COALESCE(p.email, '')))
+            WHERE LOWER(TRIM(s.name)) = LOWER(TRIM(?))
+            AND COALESCE(p.active, 1) = 1
+            ORDER BY p.id DESC
+            LIMIT 1
+            """, (invoice_id,student_name))
+            parent = cursor.fetchone()
 
-    parent_id, _, parent_email = parent
-    cursor.execute('SELECT amount FROM invoice_allocations WHERE invoice_id=? AND parent_id=?',(invoice_id,parent_id))
-    assigned=cursor.fetchone()
-    amount=assigned[0]
-    notice_invoice=list(invoice[:14]);notice_invoice[2]=amount
-    now = datetime.now().strftime("%Y-%m-%d %H:%M")
-    invoice_link = public_url_for(f"/parent_invoice/{invoice_id}")
-    reminder_context = hmusic_invoice_notice_context(
-        notice_invoice,
-        (parent[0], parent[1], parent[2], ""),
-        invoice_link,
-    )
-    title = hmusic_render_message_template(
-        "invoice_payment_reminder",
-        "email_subject",
-        reminder_context,
-        f"Payment Due: ${hmusic_money(amount)} — {student_name}’s H-Music Tuition"
-    )
-    body_fallback = (
-        f"Hi {parent[1] or 'Parent'},\n\n"
-        f"This is a friendly reminder that invoice #{invoice_id} for {student_name} "
-        f"is still unpaid.\n\n"
-        f"Amount due: ${hmusic_money(amount)}\n"
-        f"Due date: {reminder_context['due_date']}\n"
-        f"Package: {reminder_context['lesson_count']} lesson(s)\n"
-        f"Coverage: {reminder_context['coverage']}\n"
-        f"Please open the H-Music parent app to review and pay when convenient:\n{invoice_link}\n\n"
-        "Thank you,\nH-Music"
-    )
-    body = hmusic_render_message_template(
-        "invoice_payment_reminder",
-        "email_body",
-        reminder_context,
-        body_fallback
-    )
-    from invoice_email_review import review as review_invoice_email
-    preview,title,body,review_id=review_invoice_email(cursor,conn,invoice,parent,title,body,return_to,globals())
-    if preview is not None:
-        conn.close()
-        return preview
-    cursor.execute("""
-    INSERT INTO notification_delivery_queue (
-        user_role,
-        user_key,
-        channel,
-        destination,
-        title,
-        body,
-        link_url,
-        related_type,
-        related_id,
-        status,
-        created_at
-    )
-    VALUES (?, ?, 'email', ?, ?, ?, ?, 'invoice_payment_reminder', ?, 'pending', ?)
-    """, (
-        "parent",
-        str(parent_id),
-        parent_email,
-        title,
-        body,
-        invoice_link,
-        invoice_id,
-        now
-    ))
-    queue_id = cursor.lastrowid
-    cursor.execute('UPDATE invoice_email_reviews SET queue_id=? WHERE id=?',(queue_id,review_id))
-    conn.commit()
-    conn.close()
+        if not parent or not hmusic_is_real_email(parent[2]):
+            conn.close()
+            return reminder_redirect("no_email")
 
-    try:
-        sent, response = send_queued_email_now(queue_id)
-    except Exception as exc:
-        app.logger.exception(
-            "Invoice reminder email delivery failed invoice_id=%s queue_id=%s",
-            invoice_id,
-            queue_id,
+        parent_id, _, parent_email = parent
+        cursor.execute('SELECT amount FROM invoice_allocations WHERE invoice_id=? AND parent_id=?',(invoice_id,parent_id))
+        assigned=cursor.fetchone()
+        amount=assigned[0]
+        notice_invoice=list(invoice[:14]);notice_invoice[2]=amount
+        now = datetime.now().strftime("%Y-%m-%d %H:%M")
+        invoice_link = public_url_for(f"/parent_invoice/{invoice_id}")
+        reminder_context = hmusic_invoice_notice_context(
+            notice_invoice,
+            (parent[0], parent[1], parent[2], ""),
+            invoice_link,
         )
-        sent = False
-        response = f"Email delivery failed: {exc}"
-
-    try:
-        conn = sqlite3.connect("hmusic.db")
-        cursor = conn.cursor()
+        title = hmusic_render_message_template(
+            "invoice_payment_reminder",
+            "email_subject",
+            reminder_context,
+            f"Payment Due: ${hmusic_money(amount)} — {student_name}’s H-Music Tuition"
+        )
+        body_fallback = (
+            f"Hi {parent[1] or 'Parent'},\n\n"
+            f"This is a friendly reminder that invoice #{invoice_id} for {student_name} "
+            f"is still unpaid.\n\n"
+            f"Amount due: ${hmusic_money(amount)}\n"
+            f"Due date: {reminder_context['due_date']}\n"
+            f"Package: {reminder_context['lesson_count']} lesson(s)\n"
+            f"Coverage: {reminder_context['coverage']}\n"
+            f"Please open the H-Music parent app to review and pay when convenient:\n{invoice_link}\n\n"
+            "Thank you,\nH-Music"
+        )
+        body = hmusic_render_message_template(
+            "invoice_payment_reminder",
+            "email_body",
+            reminder_context,
+            body_fallback
+        )
+        from invoice_email_review import review as review_invoice_email
+        preview,title,body,review_id=review_invoice_email(cursor,conn,invoice,parent,title,body,return_to,globals())
+        if preview is not None:
+            conn.close()
+            return preview
         cursor.execute("""
-        UPDATE invoices
-        SET payment_reminder_count = ?,
-            payment_reminder_sent_at = CASE WHEN ? THEN ? ELSE payment_reminder_sent_at END
-        WHERE id = ?
-        """, (int(reminder_count or 0) + 1, 1 if sent else 0, now, invoice_id))
-        conn.commit()
-        conn.close()
-    except Exception:
-        app.logger.exception(
-            "Invoice reminder status update failed invoice_id=%s queue_id=%s",
-            invoice_id,
-            queue_id,
+        INSERT INTO notification_delivery_queue (
+            user_role,
+            user_key,
+            channel,
+            destination,
+            title,
+            body,
+            link_url,
+            related_type,
+            related_id,
+            status,
+            created_at
         )
-
-    try:
-        create_notification(
+        VALUES (?, ?, 'email', ?, ?, ?, ?, 'invoice_payment_reminder', ?, 'pending', ?)
+        """, (
             "parent",
             str(parent_id),
-            "H-Music payment reminder",
-            f"{student_name} has a tuition invoice ready for payment.",
-            f"/parent_invoice/{invoice_id}",
-            related_type="invoice_payment_reminder",
-            related_id=invoice_id,
-            queue_delivery=False
-        )
-    except Exception:
-        app.logger.exception(
-            "Invoice reminder in-app notification failed invoice_id=%s parent_id=%s",
+            parent_email,
+            title,
+            body,
+            invoice_link,
             invoice_id,
-            parent_id,
-        )
+            now
+        ))
+        queue_id = cursor.lastrowid
+        cursor.execute('UPDATE invoice_email_reviews SET queue_id=? WHERE id=?',(queue_id,review_id))
+        conn.commit()
+        conn.close()
 
-    if sent:
-        return reminder_redirect("sent")
-    return reminder_redirect("failed", str(response or "Unknown error"))
+        try:
+            sent, response = send_queued_email_now(queue_id)
+        except Exception as exc:
+            app.logger.exception(
+                "Invoice reminder email delivery failed invoice_id=%s queue_id=%s",
+                invoice_id,
+                queue_id,
+            )
+            sent = False
+            response = f"Email delivery failed: {exc}"
+
+        try:
+            conn = sqlite3.connect("hmusic.db")
+            cursor = conn.cursor()
+            cursor.execute("""
+            UPDATE invoices
+            SET payment_reminder_count = ?,
+                payment_reminder_sent_at = CASE WHEN ? THEN ? ELSE payment_reminder_sent_at END
+            WHERE id = ?
+            """, (int(reminder_count or 0) + 1, 1 if sent else 0, now, invoice_id))
+            conn.commit()
+            conn.close()
+        except Exception:
+            app.logger.exception(
+                "Invoice reminder status update failed invoice_id=%s queue_id=%s",
+                invoice_id,
+                queue_id,
+            )
+
+        try:
+            create_notification(
+                "parent",
+                str(parent_id),
+                "H-Music payment reminder",
+                f"{student_name} has a tuition invoice ready for payment.",
+                f"/parent_invoice/{invoice_id}",
+                related_type="invoice_payment_reminder",
+                related_id=invoice_id,
+                queue_delivery=False
+            )
+        except Exception:
+            app.logger.exception(
+                "Invoice reminder in-app notification failed invoice_id=%s parent_id=%s",
+                invoice_id,
+                parent_id,
+            )
+
+        if sent:
+            return reminder_redirect("sent")
+        return reminder_redirect("failed", str(response or "Unknown error"))
+
+    finally:
+        conn.close()
 
 
 @app.route("/teacher_lesson_notes", methods=["GET", "POST"])
