@@ -6292,9 +6292,9 @@ def student_detail(name):
         reminder_meta = ""
         if require_owner() and status_text in ("unpaid", "payment_failed"):
             reminder_html = f"""
-            <form class="inline-pay-form" method="POST" action="/send_invoice_payment_reminder/{invoice_id}" onsubmit="return confirm('Send payment reminder for invoice #{invoice_id}?');">
+            <form class="inline-pay-form" method="POST" action="/send_invoice_payment_reminder/{invoice_id}">
                 <input type="hidden" name="return_to" value="/student/{student_url_name}#payments">
-                <button type="submit">Send reminder</button>
+                <button type="submit">Review Email reminder</button>
             </form>
             """
             if reminder_sent_at or reminder_count:
@@ -7032,9 +7032,6 @@ def send_invoice_payment_reminder(invoice_id):
     if not require_owner():
         return redirect("/owner_login")
 
-    if request.method == "GET":
-        return redirect("/invoices?reminder=not_sent")
-
     ensure_v321_schema()
     ensure_v33_schema()
     ensure_student_detail_schema()
@@ -7052,6 +7049,8 @@ def send_invoice_payment_reminder(invoice_id):
 
     conn = sqlite3.connect("hmusic.db")
     cursor = conn.cursor()
+    if request.form.get('email_action')=='confirm_send':
+        cursor.execute('UPDATE invoices SET status=status WHERE id=?',(invoice_id,))
     cursor.execute("""
     SELECT
         i.id,
@@ -7154,6 +7153,11 @@ def send_invoice_payment_reminder(invoice_id):
         reminder_context,
         body_fallback
     )
+    from invoice_email_review import review as review_invoice_email
+    preview,title,body,review_id=review_invoice_email(cursor,conn,invoice,parent,title,body,return_to,globals())
+    if preview is not None:
+        conn.close()
+        return preview
     cursor.execute("""
     INSERT INTO notification_delivery_queue (
         user_role,
@@ -7180,6 +7184,7 @@ def send_invoice_payment_reminder(invoice_id):
         now
     ))
     queue_id = cursor.lastrowid
+    cursor.execute('UPDATE invoice_email_reviews SET queue_id=? WHERE id=?',(queue_id,review_id))
     conn.commit()
     conn.close()
 
@@ -19192,9 +19197,9 @@ def invoices():
             )
         else:
             action_html += f"""
-            <form class="inline-action-form" method="POST" action="/send_invoice_payment_reminder/{invoice_id}" onsubmit="return confirm('Send payment reminder for invoice #{invoice_id}?');">
+            <form class="inline-action-form" method="POST" action="/send_invoice_payment_reminder/{invoice_id}">
                 <input type="hidden" name="return_to" value="/invoices">
-                <button class="row-action reminder" type="submit">Email reminder</button>
+                <button class="row-action reminder" type="submit">Review Email reminder</button>
             </form>
             """
             action_html += f'<a class="row-action primary" href="/pay_invoice/{invoice_id}">Mark Paid</a>'
@@ -22143,9 +22148,9 @@ def parent_admin(parent_id):
         reminder_action = ""
         if invoice_status_key in ("unpaid", "payment_failed", "pending_confirmation"):
             reminder_action = f"""
-                <form method="POST" action="/send_invoice_payment_reminder/{invoice_id}" class="inline-form" onsubmit="return confirm('Send email reminder for invoice #{invoice_id}?');">
+                <form method="POST" action="/send_invoice_payment_reminder/{invoice_id}" class="inline-form">
                     <input type="hidden" name="return_to" value="/parent_admin/{parent[0]}">
-                    <button class="button compact" type="submit">Email reminder</button>
+                    <button class="button compact" type="submit">Review Email reminder</button>
                 </form>
             """
         family_invoice_rows += f"""
@@ -50601,6 +50606,8 @@ def initialize_runtime_database():
     from family_billing import ensure_schema as ensure_family_document_schema
     ensure_document_schema(conn.cursor())
     ensure_family_document_schema(conn.cursor())
+    from invoice_email_review import ensure_schema as ensure_invoice_email_review_schema
+    ensure_invoice_email_review_schema(conn.cursor())
     conn.commit()
     conn.close()
     app.logger.info(
