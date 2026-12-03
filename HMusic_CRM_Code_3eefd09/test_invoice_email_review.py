@@ -19,13 +19,13 @@ class EmailReviewTests(unittest.TestCase):
    CREATE TABLE invoice_allocations(invoice_id,parent_id,amount,status);
    INSERT INTO invoice_allocations VALUES(326,1,825,'unpaid');
    CREATE TABLE enrollments(id,course_type_name,teacher_name);
-   CREATE TABLE parent_profiles(id,parent_name,email,active);
+   CREATE TABLE parent_profiles(id,parent_name,email,active,phone);
    CREATE TABLE parent_students(id,parent_id,student_name,active);
    CREATE TABLE students(name,parent_email);
    CREATE TABLE notification_delivery_queue(id INTEGER PRIMARY KEY,user_role,user_key,channel,destination,title,body,link_url,related_type,related_id,status,created_at);
    INSERT INTO enrollments VALUES(1,'Private Piano','Teacher');
    INSERT INTO invoices VALUES(326,'Student',825,'unpaid',10,'2026-12-03','ach,zelle','','Piano','2026-12-05','','initial_tuition',1,0,NULL);
-   INSERT INTO parent_profiles VALUES(1,'Parent','parent@example.test',1);
+   INSERT INTO parent_profiles VALUES(1,'Parent','parent@example.test',1,'+16505550100');
    INSERT INTO parent_students VALUES(1,1,'Student',1);
    INSERT INTO students VALUES('Student','parent@example.test');''')
   self.app=Flask(__name__);self.app.secret_key='test';self.app.testing=True
@@ -36,7 +36,7 @@ class EmailReviewTests(unittest.TestCase):
     hmusic_invoice_notice_context=lambda *a:dict(due_date='Dec 3, 2026',lesson_count='10',coverage='Piano from Dec 5'),
     hmusic_render_message_template=lambda k,f,c,fallback:fallback,parent_has_student_permission=lambda *a:True,
     sync_invoice_allocations=Mock(),invoice_document_token=lambda *a:'signed-test',send_queued_email_now=Mock(return_value=(True,'accepted')),
-    create_notification=Mock(),app=self.app)
+    create_notification=Mock(),get_or_create_message_thread=Mock(return_value=10),add_message=Mock(return_value=20),hmusic_normalize_sms_phone=lambda p:p or None,sms_config_status=lambda:(True,[]),send_queued_sms_now=Mock(return_value=(True,'accepted')),app=self.app)
   node=next(n for n in ast.parse(Path('app.py').read_text()).body if isinstance(n,ast.FunctionDef) and n.name=='send_invoice_payment_reminder');node.decorator_list=[]
   exec(compile(ast.Module(body=[node],type_ignores=[]),'app.py','exec'),self.ns)
   self.app.add_url_rule('/send_invoice_payment_reminder/<int:invoice_id>',view_func=self.ns['send_invoice_payment_reminder'],methods=['GET','POST'])
@@ -62,14 +62,15 @@ class EmailReviewTests(unittest.TestCase):
   self.assertEqual(self.rows('SELECT * FROM notification_delivery_queue'),[])
  def test_duplicate_contact_uses_actual_assigned_payer_without_merging_accounts(self):
   with self.connect() as c:
-   c.execute("INSERT INTO parent_profiles VALUES(2,'Other contact','other@example.test',1)")
+   c.execute("INSERT INTO parent_profiles VALUES(2,'Other contact','other@example.test',1,'+16505550101')")
    c.execute("INSERT INTO parent_students VALUES(2,2,'Student',1)")
    c.execute("UPDATE students SET parent_email=''")
   rid=self.draft();self.assertEqual(self.rows('SELECT parent_id,destination FROM invoice_email_reviews WHERE id=?',(rid,)),[(1,'parent@example.test')])
   self.assertEqual(self.rows('SELECT count(*) FROM parent_profiles'),[(2,)])
  def test_split_payer_body_uses_assigned_share(self):
   with self.connect() as c:c.execute('UPDATE invoice_allocations SET amount=400')
-  self.draft();self.assertIn('$400.00',self.rows('SELECT body FROM invoice_email_reviews')[0][0])
+  self.draft()
+  for text in self.rows('SELECT body,sms_body FROM invoice_email_reviews')[0]:self.assertIn('$400.00',text)
  def test_pdf_preparation_failure_always_closes_database_connection(self):
   from werkzeug.exceptions import NotFound
   closed=[]
@@ -80,6 +81,47 @@ class EmailReviewTests(unittest.TestCase):
   self.ns['invoice_document_token']=fail
   self.assertEqual(self.client.get('/send_invoice_payment_reminder/326').status_code,404)
   self.assertEqual(len(closed),1);self.ns['send_queued_email_now'].assert_not_called()
+ def sms_review(self,rid,email=False):
+  return self.post(rid,'review',email_subject='Reminder subject',email_body='Reviewed email body.',sms_body='Reviewed short SMS.',channels_present='1',send_sms='1',**({'send_email':'1'} if email else {}))
+ def test_sms_only_review_and_confirmation_do_not_queue_or_send_email(self):
+  rid=self.draft();r=self.sms_review(rid)
+  self.assertEqual(r.status_code,200);self.assertIn(b'SMS preview',r.data);self.assertIn(b'Confirm and send SMS',r.data)
+  self.ns['send_queued_sms_now'].assert_not_called();self.ns['send_queued_email_now'].assert_not_called()
+  response=self.post(rid,'confirm_send',send_email='1')
+  self.assertEqual(response.status_code,302)
+  self.ns['send_queued_email_now'].assert_not_called();self.ns['send_queued_sms_now'].assert_called_once()
+  row=self.rows('SELECT channel,destination,body,link_url FROM notification_delivery_queue')[0]
+  self.assertEqual(row,('sms','+16505550100','Reviewed short SMS.','https://example.test/parent_invoice/326'))
+  self.ns['add_message'].assert_not_called();self.ns['create_notification'].assert_not_called()
+  self.assertEqual(self.post(rid,'confirm_send').status_code,409);self.ns['send_queued_sms_now'].assert_called_once()
+ def test_both_channels_are_reviewed_and_submit_once(self):
+  rid=self.draft();r=self.sms_review(rid,email=True)
+  self.assertIn(b'Email HTML preview',r.data);self.assertIn(b'SMS preview',r.data)
+  self.post(rid,'confirm_send');self.post(rid,'confirm_send')
+  self.ns['send_queued_email_now'].assert_called_once();self.ns['send_queued_sms_now'].assert_called_once()
+  self.ns['create_notification'].assert_called_once();self.ns['add_message'].assert_not_called()
+  self.assertEqual(self.rows('SELECT channel FROM notification_delivery_queue ORDER BY id'),[('sms',),('email',)])
+ def test_channel_changes_require_review_and_confirm_ignores_hidden_channel_tampering(self):
+  rid=self.draft();self.reviewed(rid)
+  self.post(rid,'confirm_send',send_sms='1',channels_present='1')
+  self.ns['send_queued_sms_now'].assert_not_called();self.ns['send_queued_email_now'].assert_called_once()
+  rid=self.draft();self.reviewed(rid)
+  r=self.post(rid,'review_channels',channels_present='1',send_sms='1')
+  self.assertIn(b'Confirm and send SMS',r.data);self.assertEqual(self.rows('SELECT send_email,send_sms FROM invoice_email_reviews WHERE id=?',(rid,)),[(0,1)])
+ def test_no_channels_are_rejected_and_email_missing_defaults_to_sms(self):
+  rid=self.draft();self.assertEqual(self.post(rid,'review',channels_present='1',email_subject='Subject',email_body='Body').status_code,400)
+  with self.connect() as c:c.execute("UPDATE parent_profiles SET email=''")
+  rid=self.draft();self.assertEqual(self.rows('SELECT send_email,send_sms FROM invoice_email_reviews WHERE id=?',(rid,)),[(0,1)])
+  self.assertEqual(self.post(rid,'review',channels_present='1',send_email='1',email_subject='S',email_body='Body').status_code,400)
+ def test_invalid_changed_phone_long_sms_and_missing_provider_never_send(self):
+  rid=self.draft()
+  self.assertEqual(self.post(rid,'review',channels_present='1',send_sms='1',sms_body='x'*901).status_code,400)
+  self.sms_review(rid)
+  with self.connect() as c:c.execute("UPDATE parent_profiles SET phone='+16505550102'")
+  self.assertEqual(self.post(rid,'confirm_send').status_code,409)
+  rid=self.draft();self.sms_review(rid);self.ns['sms_config_status']=lambda:(False,['provider missing'])
+  self.assertEqual(self.post(rid,'confirm_send').status_code,503)
+  self.ns['send_queued_sms_now'].assert_not_called();self.ns['send_queued_email_now'].assert_not_called()
  def test_initial_click_get_and_review_never_send_or_queue(self):
   self.assertEqual(self.client.get('/send_invoice_payment_reminder/326').status_code,200)
   rid=self.draft();r=self.reviewed(rid)
