@@ -12081,6 +12081,9 @@ def room_availability():
     ORDER BY COALESCE(sort_order, 0), location_name
     """)
     locations = cursor.fetchall()
+    excluded_availability_locations = {"stemtree of san mateo", "hanlin-group & private"}
+    locations = [location for location in locations
+                 if str(location[1] or "").strip().casefold() not in excluded_availability_locations]
 
     room_params = []
     location_filter = ""
@@ -12097,6 +12100,8 @@ def room_availability():
     ORDER BY COALESCE(l.sort_order, 0), COALESCE(r.sort_order, 0), r.room_name
     """, room_params)
     rooms = cursor.fetchall()
+    rooms = [room for room in rooms
+             if str(room[3] or "").strip().casefold() not in excluded_availability_locations]
 
     cursor.execute("""
     SELECT id, lesson_time, COALESCE(duration, 30), COALESCE(status, 'scheduled'),
