@@ -15,8 +15,6 @@ CHECKS = {
     "invoice reminder error recovery": 'request.path.startswith("/send_invoice_payment_reminder/")',
     "portable email suppression key": "email TEXT PRIMARY KEY,",
     "smtp 465 ssl support": 'smtp_security = "ssl" if smtp_port == 465 else "starttls"',
-    "smtp ssl client": "smtplib.SMTP_SSL if smtp_security == \"ssl\" else smtplib.SMTP",
-    "smtp connection timeout": "smtp_port, timeout=30",
     "transactional email account": 'HMUSIC_TRANSACTIONAL_EMAIL = "info@h-musicandarts.com"',
     "transactional sender enforcement": 'smtp_user.casefold() != HMUSIC_TRANSACTIONAL_EMAIL.casefold()',
     "transactional from header": 'message["From"] = HMUSIC_TRANSACTIONAL_EMAIL',
@@ -317,6 +315,16 @@ STUDENT_DETAIL_FORBIDDEN = {
 def main():
     source = APP.read_text(encoding="utf-8")
     missing = [name for name, needle in CHECKS.items() if needle not in source]
+    transport = APP.with_name("smtp_delivery.py").read_text(encoding="utf-8")
+    transport_checks = {
+        "SMTP transport delegation": "smtp_module=smtplib",
+    }
+    missing += [name for name, needle in transport_checks.items() if needle not in source]
+    missing += [name for name, needle in {
+        "SMTP SSL transport": 'smtp_module.SMTP_SSL if security == \"ssl\" else smtp_module.SMTP',
+        "SMTP connection timeout": 'port, timeout=30',
+        "SMTP STARTTLS upgrade": 'server.starttls()',
+    }.items() if needle not in transport]
     if missing:
         print("Regression check failed. Missing:")
         for name in missing:
