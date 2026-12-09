@@ -321,14 +321,14 @@ def main():
     }
     missing += [name for name, needle in transport_checks.items() if needle not in source]
     missing += [name for name, needle in {
-        "SMTP SSL transport": 'smtp_module.SMTP_SSL if security == \"ssl\" else smtp_module.SMTP',
+        "SMTP SSL transport": "smtp_module.SMTP_SSL if security == 'ssl' else smtp_module.SMTP",
         "SMTP connection timeout": 'port, timeout=30',
         "SMTP STARTTLS upgrade": 'server.starttls()',
     }.items() if needle not in transport]
     if missing:
         print("Regression check failed. Missing:")
         for name in missing:
-            print(f"- {name}: {CHECKS[name]}")
+            print(f"- {name}: {CHECKS.get(name, 'SMTP transport guard')}")
         raise SystemExit(1)
     present = [name for name, needle in FORBIDDEN.items() if needle in source]
     if present:
