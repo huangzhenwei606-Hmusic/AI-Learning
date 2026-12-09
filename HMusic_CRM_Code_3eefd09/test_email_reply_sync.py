@@ -148,7 +148,8 @@ class EmailReplySyncTest(unittest.TestCase):
         node=next(n for n in source.body if isinstance(n,ast.FunctionDef) and n.name=='send_email_delivery')
         server=Mock()
         smtp=MagicMock()
-        smtp.SMTP.return_value.__enter__.return_value=server
+        smtp.SMTP.return_value=server
+        server.send_message.return_value={}
         scope=dict(re=re,EmailMessage=EmailMessage,smtplib=smtp,HMUSIC_TRANSACTIONAL_EMAIL="studio@gmail.com",
                    os=SimpleNamespace(environ={'HMUSIC_SMTP_HOST':'smtp.gmail.com','HMUSIC_SMTP_USER':'studio@gmail.com','HMUSIC_SMTP_PASSWORD':'test'}),
                    sqlite3=SimpleNamespace(connect=lambda _:SimpleNamespace(cursor=lambda:None,close=lambda:None)),
