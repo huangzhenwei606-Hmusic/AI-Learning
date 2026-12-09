@@ -617,6 +617,9 @@ def register_director_portal(app, api):
             selected_families=[f for f in catalog(conn) if f['id'] in json.loads(row[9])]
             recipient_details=''.join('<p>'+escape(f["name"]+' · '+', '.join(f["students"])+ ' · Last attended: '+(f["last"] or 'Not recorded')+' · Next: '+(f["next"] or 'None')+' · '+f["category"]+' · '+'; '.join(c["reason"] for c in f["children"]))+'</p>' for f in selected_families)
             email_states=conn.execute('SELECT state,COUNT(*) FROM school_email_outbox WHERE post_id=? GROUP BY state',(post_id,)).fetchall()
+            email_errors=conn.execute("""SELECT e.parent_id,q.status,q.provider_response FROM school_email_outbox e
+                JOIN notification_delivery_queue q ON q.id=e.queue_id
+                WHERE e.post_id=? AND q.status IN ('failed','unconfirmed') ORDER BY q.id LIMIT 30""",(post_id,)).fetchall() if any(state in ('review_required','failed') for state,count in email_states) else []
             states = conn.execute('SELECT push_state,COUNT(*) FROM school_deliveries WHERE post_id=? GROUP BY push_state',(post_id,)).fetchall()
         controls = ''
         if can_edit and row[8] in ('draft','pending'):
@@ -631,6 +634,12 @@ def register_director_portal(app, api):
         labels={'pending':'Waiting to send','sent':'Sent','unavailable':'No eligible email','review_required':'Owner review needed'}
         email_status=escape(', '.join(f'{labels.get(state,state)}: {count}' for state,count in email_states))
         email_summary=f'<p>Send via: {"Message + Email" if wants_email and wants_message else "Email (App history retained)" if wants_email else "Message (App only)"}</p><p>Email delivery: {email_status or "Not sent"}. Sent means accepted by the mail server. Missing or blocked email addresses are skipped. Waiting emails can be continued without resending completed items.</p>'
+        if email_errors:
+            email_summary += '<details><summary>Email delivery errors (up to 30)</summary><ul>' + ''.join(
+                '<li>Family #' + str(pid) + ' · ' + escape(str(state)) + ' · ' + escape(str(detail or 'No provider detail recorded')) + '</li>'
+                for pid,state,detail in email_errors) + '</ul></details>'
+        if owner and row[8] == 'published' and wants_email:
+            email_summary += f'<p><a href="/owner/school-email-recovery/{post_id}">Review mailbox-verified email recovery</a></p>'
         if can_edit and row[8]=='published' and any(state=='pending' for state,count in email_states):
             controls+='<form method="POST"><button name="action" value="continue_email">Continue pending emails</button></form>'
         status = escape(', '.join(f'{key}: {count}' for key,count in states))

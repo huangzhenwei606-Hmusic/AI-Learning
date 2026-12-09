@@ -25206,16 +25206,8 @@ def send_email_delivery(destination, title, body, link_url, message_id=None, att
     if smtp_security not in {"ssl", "starttls", "none"}:
         return False, "SMTP security must be ssl, starttls, or none."
 
-    smtp_class = smtplib.SMTP_SSL if smtp_security == "ssl" else smtplib.SMTP
-    with smtp_class(smtp_host, smtp_port, timeout=30) as server:
-        if smtp_security == "starttls":
-            server.ehlo()
-            server.starttls()
-            server.ehlo()
-        server.login(smtp_user, smtp_password)
-        server.send_message(message)
-
-    return True, f"Email sent via SMTP ({smtp_security})."
+    from smtp_delivery import send_smtp_message
+    return send_smtp_message(message, smtp_host, smtp_port, smtp_user, smtp_password, smtp_security, smtp_module=smtplib)
 
 
 def hmusic_normalize_sms_phone(phone):
@@ -25362,6 +25354,7 @@ def send_queued_email_now(queue_id, retry_failed=False):
     if not claimed:
         return False, "Queue item already claimed for delivery."
 
+    from smtp_delivery import DeliveryError, error_detail
     try:
         if related_type == "message" and related_id is not None:
             sent, response = send_email_delivery(destination, title, body, link_url, related_id)
@@ -25370,12 +25363,20 @@ def send_queued_email_now(queue_id, retry_failed=False):
             sent,response=send_email_delivery(destination,title,body,link_url,attachments=[receipt_attachment])
         else:
             sent, response = send_email_delivery(destination, title, body, link_url)
+    except DeliveryError as exc:
+        mark_delivery_status(queue_id, exc.state, exc.detail)
+        app.logger.error("Email queue %s: %s", queue_id, exc.detail)
+        return False, exc.detail
+    except smtplib.SMTPRecipientsRefused as exc:
+        sent, response = False, error_detail(exc, 'recipient')
     except smtplib.SMTPResponseException as exc:
-        sent, response = False, f"SMTP rejected delivery ({exc.smtp_code}): {exc.smtp_error!s}"
-    except Exception:
-        # A timeout/disconnect may happen after SMTP accepted DATA. Never resend blindly.
-        mark_delivery_status(queue_id, "unconfirmed", "Email outcome unknown; check Sent mail before retrying.")
-        return False, "Email outcome unknown; owner review required."
+        sent, response = False, error_detail(exc, 'smtp')
+    except Exception as exc:
+        response = error_detail(exc, 'prepare_or_send_unknown')
+        mark_delivery_status(queue_id, "unconfirmed", response)
+        if globals().get('app'):
+            app.logger.error("Email queue %s: %s", queue_id, response)
+        return False, response
 
     mark_delivery_status(queue_id, "sent" if sent else "failed", response)
     return sent, response
@@ -49499,6 +49500,8 @@ register_website_trial_api(app, globals())
 
 from director_portal import register_director_portal
 register_director_portal(app, globals())
+from school_email_recovery import install_school_email_recovery
+install_school_email_recovery(app, globals())
 
 if __name__ == "__main__":
     app.run(debug=True, port=5001)
