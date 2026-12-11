@@ -6964,6 +6964,7 @@ def edit_invoice(invoice_id):
             <div class="shell">
                 <div class="head">
                     <h1>Edit Invoice</h1>
+                    <a href="/owner/invoice/{invoice_id}">View original billing details and messages</a>
                     <a href="/owner/invoice/{invoice_id}/documents">Invoice / receipt PDF versions</a>
                     <a href="/owner/invoice/{invoice_id}/reverse-payment">Reverse mistaken Paid / correction history</a>
                     <div class="sub">Manager can edit billing details from any billing view. Parents will see the updated amount when they open the invoice.</div>
@@ -22197,7 +22198,7 @@ def parent_admin(parent_id):
             """
         family_invoice_rows += f"""
         <tr>
-            <td><a class="invoice-link" href="/parent_invoice/{invoice_id}">#{invoice_id}</a><span>{escape(str(created_at or ''))}</span></td>
+            <td><a class="invoice-link" href="/owner/invoice/{invoice_id}">#{invoice_id} · Details</a><span>{escape(str(created_at or ''))}</span></td>
             <td><a href="/student/{quote(str(student_name or ''), safe='')}">{escape(str(student_name or ''))}</a></td>
             <td>{escape(str(invoice_type or 'invoice')).replace('_', ' ')}{invoice_bucket}</td>
             <td>{lessons:g}</td>
@@ -22206,6 +22207,7 @@ def parent_admin(parent_id):
             <td>
                 <div class="row-actions">
                     {reminder_action}
+                    <a class="button compact" href="/owner/invoice/{invoice_id}">View details</a>
                     <a class="button compact" href="/edit_invoice/{invoice_id}">Edit</a>
                     {invoice_delete_action(invoice_id, student_name, amount, invoice_status_key, f"/parent_admin/{parent[0]}")}
                 </div>
@@ -49492,6 +49494,10 @@ from billing_documents import install_billing_documents
 install_billing_documents(app, globals())
 from invoice_message_documents import install_invoice_message_documents
 install_invoice_message_documents(app, globals())
+
+from invoice_history import install_invoice_history
+install_invoice_history(app, globals())
+
 from payment_reversal import install_payment_reversal
 install_payment_reversal(app, globals())
 
