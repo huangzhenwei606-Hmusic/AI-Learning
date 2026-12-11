@@ -45,20 +45,22 @@ def invoice_history(cur, invoice_id, table_exists):
     thread_ids = []
     marks = ','.join('?' for _ in INVOICE_RELATIONS)
     if table_exists(cur, 'message_threads') and table_exists(cur, 'messages'):
-        linked = cur.execute(f'''SELECT id,subject FROM message_threads
+        linked = cur.execute(f'''SELECT id,subject,parent_id FROM message_threads
             WHERE related_type IN ({marks}) AND related_id=? ORDER BY id''', (*INVOICE_RELATIONS, invoice_id)).fetchall()
         # Old threads without a typed relation must name this exact invoice AND child.
-        legacy = cur.execute('''SELECT id,subject FROM message_threads
+        legacy = cur.execute('''SELECT id,subject,parent_id FROM message_threads
             WHERE student_name=? AND COALESCE(related_type,'')='' AND COALESCE(related_id,0)=0 ORDER BY id''', (invoice['student'],)).fetchall()
         exact_invoice = re.compile(r'\binvoice\s*#\s*' + str(invoice_id) + r'(?!\d)\b', re.I)
-        for tid, subject in linked + [(tid, subject) for tid, subject in legacy if exact_invoice.search(subject or '')]:
+        for tid, subject, parent_id in linked + [(tid, subject, pid) for tid, subject, pid in legacy if exact_invoice.search(subject or '')]:
             if tid in thread_ids:
                 continue
             thread_ids.append(tid)
             messages = cur.execute('''SELECT id,sender_role,sender_name,recipient_role,body,channel,created_at
                 FROM messages WHERE thread_id=? ORDER BY created_at,id''', (tid,)).fetchall()
             for mid, role, sender, recipient, body, channel, at in messages:
-                outbound = str(role or '').lower() in OUTBOUND_ROLES and str(recipient or '').lower() == 'parent'
+                outbound = str(role or '').lower() in OUTBOUND_ROLES and (
+                    str(recipient or '').lower() == 'parent' or
+                    (str(recipient or '').lower() == 'participants' and parent_id is not None))
                 records.append(dict(key=f'message-{mid}', title=subject or 'Invoice message', body=body or '', at=at or '',
                     source='Message record' if outbound else 'Conversation reply / event', channel=channel or 'in_app',
                     sender=sender or role or 'Unknown', outbound=outbound, href=f'/message_thread/{tid}', status='Recorded'))

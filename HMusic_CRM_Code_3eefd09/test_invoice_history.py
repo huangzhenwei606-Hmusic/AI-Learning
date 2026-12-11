@@ -14,7 +14,7 @@ class InvoiceHistoryTests(unittest.TestCase):
         self.conn = sqlite3.connect(self.path)
         self.conn.executescript('''
         CREATE TABLE invoices(id INTEGER PRIMARY KEY,student_name,amount,charge_lessons,status,created_at,coverage_title,coverage_class,coverage_start,coverage_note,notes);
-        CREATE TABLE message_threads(id INTEGER PRIMARY KEY,subject,student_name,related_type,related_id);
+        CREATE TABLE message_threads(id INTEGER PRIMARY KEY,subject,student_name,related_type,related_id,parent_id);
         CREATE TABLE messages(id INTEGER PRIMARY KEY,thread_id,sender_role,sender_name,recipient_role,body,channel,created_at);
         CREATE TABLE notification_delivery_queue(id INTEGER PRIMARY KEY,user_role,channel,title,body,created_at,sent_at,related_type,related_id,status);
         CREATE TABLE notifications(id INTEGER PRIMARY KEY,user_role,title,body,created_at,related_type,related_id);
@@ -27,8 +27,8 @@ class InvoiceHistoryTests(unittest.TestCase):
         self.conn.close()
         self.tmp.cleanup()
 
-    def thread(self, tid=4, iid=203, subject='Tuition Invoice #203 - Chloe Dong', student='Chloe Dong', relation='invoice'):
-        self.conn.execute('INSERT INTO message_threads VALUES(?,?,?,?,?)',(tid,subject,student,relation,iid))
+    def thread(self, tid=4, iid=203, subject='Tuition Invoice #203 - Chloe Dong', student='Chloe Dong', relation='invoice', parent_id=1):
+        self.conn.execute('INSERT INTO message_threads VALUES(?,?,?,?,?,?)',(tid,subject,student,relation,iid,parent_id))
 
     def message(self, mid=10, tid=4, body='10 lessons starting from 10/18/2026', role='owner', recipient='parent'):
         self.conn.execute('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?)',(mid,tid,role,'Manager' if role=='owner' else 'Parent',recipient,body,'in_app','2026-10-20 03:18'))
@@ -77,6 +77,15 @@ class InvoiceHistoryTests(unittest.TestCase):
         data=self.data()
         self.assertEqual(len(data['records']),1)
         self.assertEqual(data['coverage'],[])
+
+    def test_manager_reply_to_family_participants_has_coverage(self):
+        self.thread();self.message(recipient='participants')
+        self.assertEqual(len(self.data()['coverage']),1)
+        self.assertEqual(self.data()['records'][0]['source'],'Message record')
+
+    def test_staff_only_participant_reply_is_not_family_coverage(self):
+        self.thread(parent_id=None);self.message(recipient='participants')
+        self.assertEqual(self.data()['coverage'],[])
 
     def test_payment_and_due_dates_never_used_as_coverage(self):
         self.thread();self.message(body='Due date: 2026-10-20\nPayment date: 2026-10-26\nAmount: $1885')
