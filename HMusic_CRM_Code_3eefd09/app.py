@@ -25373,7 +25373,9 @@ def send_queued_email_now(queue_id, retry_failed=False):
     try:
         if related_type == "message" and related_id is not None:
             sent, response = send_email_delivery(destination, title, body, link_url, related_id)
-        elif related_type in ('payment_confirmation','payment_confirmation_share') and globals().get('payment_receipt_attachment'):
+        elif related_type in ('payment_confirmation','payment_confirmation_share'):
+            if not callable(globals().get('payment_receipt_attachment')):
+                raise ValueError('Receipt PDF service is unavailable; email was not sent.')
             receipt_attachment=payment_receipt_attachment(destination,link_url)
             sent,response=send_email_delivery(destination,title,body,link_url,attachments=[receipt_attachment])
         else:

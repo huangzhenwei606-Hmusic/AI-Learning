@@ -187,9 +187,11 @@ def install_autopay_queue(app, env):
         env['ensure_guardian_billing_schema']()
         env['ensure_billing_schema']()
         from family_billing import ensure_schema as family_schema
+        from autopay_receipts import ensure_schema as receipt_schema
         conn = env['sqlite3'].connect('hmusic.db')
         try:
             ensure_schema(conn.cursor())
+            receipt_schema(conn.cursor())
             family_schema(conn.cursor())
             conn.commit()
         finally:
@@ -197,6 +199,11 @@ def install_autopay_queue(app, env):
 
     def worker():
         while True:
+            try:
+                from autopay_receipts import process_receipts
+                process_receipts(env)
+            except Exception:
+                app.logger.exception('AutoPay receipt check failed')
             try:
                 if process_one(env):
                     continue
@@ -228,8 +235,11 @@ def install_autopay_queue(app, env):
                 FROM invoice_autopay_queue q JOIN invoices i ON i.id=q.invoice_id WHERE q.invoice_id=?''', (invoice_id,))
             queued = cur.fetchone()
             if queued:
+                from autopay_receipts import receipt_status_html
+                receipt_html = receipt_status_html(cur,invoice_id)
+                conn.commit()
                 label = 'Paid' if queued[3] == 'paid' else 'Payment failed — review bank payment' if queued[3] in ('payment_failed','failed') else {'queued':'Queued for automatic bank debit','submitting':'Submitting — do not charge again','processing':'Bank payment processing','needs_review':'Needs review — check Stripe before retrying'}.get(queued[0],queued[0])
-                return page(f'AutoPay invoice #{invoice_id}', f'<h2>{escape(label)}</h2><p>{escape(queued[2])} · ${queued[1]/100:,.2f}</p><p>Lesson credits are added only after payment succeeds.</p>')
+                return page(f'AutoPay invoice #{invoice_id}', f'<h2>{escape(label)}</h2><p>{escape(queued[2])} · ${queued[1]/100:,.2f}</p><p>Lesson credits are added only after payment succeeds.</p>{receipt_html}')
             cur.execute('BEGIN IMMEDIATE')
             item = candidate(cur, invoice_id, env)
             if request.method == 'POST':
