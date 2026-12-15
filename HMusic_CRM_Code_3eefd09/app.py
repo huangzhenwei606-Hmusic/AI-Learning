@@ -19246,6 +19246,8 @@ def invoices():
             </form>
             """
             action_html += f'<a class="row-action primary" href="/pay_invoice/{invoice_id}">Mark Paid</a>'
+        if status in ("pending_owner_approval", "unpaid", "stripe_processing"):
+            action_html += f'<a class="row-action primary" href="/owner/invoice/{invoice_id}/autopay">Review AutoPay</a>'
         if status not in ("paid", "pending_owner_approval", "draft", "cancelled", "canceled", "void", "waived"):
             action_html += f'<a class="row-action" href="/owner/invoice/{invoice_id}/quick-pay">Quick pay link</a>'
         action_html += invoice_delete_action(invoice_id, student_name, amount, status, "/invoices")
@@ -50730,3 +50732,6 @@ register_owner_group_roster(app, globals())
 
 from extra_charges import install_extra_charges
 install_extra_charges(app, globals())
+
+from autopay_queue import install_autopay_queue
+install_autopay_queue(app, globals())
