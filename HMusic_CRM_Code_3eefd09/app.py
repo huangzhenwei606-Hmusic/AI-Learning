@@ -2363,6 +2363,7 @@ def teacher_dashboard_records_content(teacher_name):
 
 def teacher_dashboard_add_schedule_content(teacher_name):
     ensure_v18_schema()
+    ensure_calendar_lesson_panel_schema()
     ensure_course_duration_request_schema()
     conn = sqlite3.connect("hmusic.db")
     cursor = conn.cursor()
@@ -2374,7 +2375,10 @@ def teacher_dashboard_add_schedule_content(teacher_name):
     """)
     cursor.executemany("INSERT OR IGNORE INTO classrooms (room_name) VALUES (?)", [("Room 1",), ("Room 2",), ("Room 3",), ("Trial Room",)])
     conn.commit()
-    cursor.execute("SELECT room_name FROM classrooms ORDER BY room_name")
+    cursor.execute("""SELECT l.location_name || ' · ' || r.room_name
+        FROM studio_rooms r JOIN studio_locations l ON l.id=r.location_id
+        WHERE COALESCE(r.active,1)=1 AND COALESCE(l.active,1)=1
+        ORDER BY l.location_name,r.room_name""")
     classrooms = cursor.fetchall()
     cursor.execute("SELECT id, name, duration, is_group FROM course_types WHERE active = 1 ORDER BY name, duration")
     course_types = cursor.fetchall()
@@ -2394,6 +2398,7 @@ def teacher_dashboard_add_schedule_content(teacher_name):
     created_html = f'<div class="td-success">{escape(created)} lesson(s) created.</div>' if created else ''
     duration_request_html = '<div class="td-success">Duration request sent to owner.</div>' if request.args.get('duration_request') else ''
     return f"""
+    <p><a href="/teacher_room_lesson">Find a room &amp; add a lesson →</a></p>
         <div class="schedule-head"><div class="schedule-title"><h1>Add Schedule</h1><p>Create lessons from inside the teacher portal. New/unassigned students will notify owner for review.</p></div></div>
         {created_html}
         {duration_request_html}
@@ -11474,8 +11479,27 @@ def add_schedule():
         number_of_lessons = max(1, min(number_of_lessons, 260))
 
         start_date_obj = datetime.strptime(start_date, "%Y-%m-%d")
+        room_created_ids = []
         generated_count = 0
         teacher_reminder_created_ids = []
+        room_booking_api = app.extensions.get('teacher_room_booking')
+        room_acknowledgement = None
+        if require_teacher() and not require_owner() and room_booking_api:
+            try:
+                selected_room = room_booking_api['resolve_room'](cursor, request.form)
+                location_id, room_id = selected_room['location_id'], selected_room['id']
+                location, classroom = selected_room['location_name'], selected_room['room_name']
+                weekday = start_date_obj.strftime('%A')
+                room_dates = [(start_date_obj + timedelta(days=7*i) if schedule_type == 'weekly' else start_date_obj).strftime('%Y-%m-%d') for i in range(number_of_lessons)]
+                room_acknowledgement = room_booking_api['prepare'](cursor, teacher, student_name, selected_room, room_dates, lesson_time, duration, request.form)
+                if room_acknowledgement and room_acknowledgement.get('warning'):
+                    conn.rollback()
+                    conn.close()
+                    return room_booking_api['warning_response'](room_acknowledgement, request.form)
+            except ValueError as error:
+                conn.rollback()
+                conn.close()
+                return str(escape(str(error))), 400
         auto_link_student_teacher(cursor, student_name, teacher)
         resolved_enrollment_id = hmusic_resolve_enrollment_id(
             cursor,
@@ -11558,6 +11582,7 @@ def add_schedule():
                 "scheduled"
             ))
             schedule_id = cursor.lastrowid
+            room_created_ids.append(schedule_id)
             teacher_reminder_created_ids.append(schedule_id)
             if is_group and group_participants:
                 for participant in group_participants:
@@ -11606,6 +11631,8 @@ def add_schedule():
             generated_count += 1
 
         getattr(globals().get('app'), 'extensions', {}).get('teacher_schedule_changes', {}).get('record', lambda *a, **k: None)(cursor, {}, teacher_reminder_created_ids)
+        if room_acknowledgement:
+            room_booking_api['record'](cursor, room_acknowledgement, room_created_ids)
         conn.commit()
         conn.close()
         back_href = "/teacher_dashboard" if require_teacher() and not require_owner() else owner_calendar_return
@@ -12776,6 +12803,8 @@ def room_availability():
         ]
 
     def teacher_label(room_id, start, end):
+        if is_teacher:
+            return ""
         blocks = overlapping_blocks(room_id, start, end)
         names = list(dict.fromkeys(name for block in blocks for name in block["teachers"]))
         if not blocks:
@@ -12983,6 +13012,8 @@ def room_availability():
     """
 
     if is_teacher:
+        if teacher_has_permission(session.get("teacher_name"), "add_own_schedule"):
+            page_html = '<p><a href="/teacher_room_lesson">Check live room bookings &amp; add a lesson →</a></p>' + page_html
         return hstudio_teacher_dark_shell(
             session.get("teacher_name") or "Teacher",
             get_unread_message_count("teacher", session.get("teacher_name")),
@@ -38407,6 +38438,7 @@ table {{font-size:11px}} th,td {{padding:8px}} .section>table {{min-width:540px}
                 <button type="submit">View</button>
             </form>
 
+            <p><a href="/owner/room_conflict_overrides">Teacher room conflict overrides</a></p>
             <h2>Business Snapshot</h2>
             <div class="card-grid">
                 <div class="card">
@@ -50490,6 +50522,25 @@ def api_teacher_add_schedule():
             number_of_lessons = int(package_type)
     number_of_lessons = max(1, min(number_of_lessons, 260))
     created_ids = []
+    room_booking_api = app.extensions.get('teacher_room_booking')
+    room_acknowledgement = None
+    if room_booking_api:
+        if not teacher_can_access_student_record(cursor, student_name, teacher_name):
+            conn.close()
+            return {'ok': False, 'error': 'Student access required'}, 403
+        try:
+            selected_room = room_booking_api['resolve_room'](cursor, data)
+            classroom = selected_room['room_name']
+            room_dates = [(date_obj + timedelta(days=7*i) if schedule_type == 'weekly' else date_obj).strftime('%Y-%m-%d') for i in range(number_of_lessons)]
+            room_acknowledgement = room_booking_api['prepare'](cursor, teacher_name, student_name, selected_room, room_dates, lesson_time, duration, data)
+            if room_acknowledgement and room_acknowledgement.get('warning'):
+                conn.rollback()
+                conn.close()
+                return room_booking_api['warning_response'](room_acknowledgement, data, json_mode=True)
+        except ValueError as error:
+            conn.rollback()
+            conn.close()
+            return {'ok': False, 'error': str(error)}, 400
     auto_link_student_teacher(cursor, student_name, teacher_name)
     enrollment_id = hmusic_resolve_enrollment_id(cursor, student_name, course_type_id=course_id, teacher_name=teacher_name, course_type_name=course_name)
     now = hmusic_now().strftime("%Y-%m-%d %H:%M")
@@ -50514,6 +50565,11 @@ def api_teacher_add_schedule():
             student_charge_amount, teacher_pay_amount, is_group, schedule_note, enrollment_id
         ))
         created_ids.append(cursor.lastrowid)
+        if room_booking_api:
+            cursor.execute('UPDATE schedule SET room_id=?,location_id=?,location=? WHERE id=?',
+                           (selected_room['id'],selected_room['location_id'],selected_room['location_name'],created_ids[-1]))
+    if room_acknowledgement:
+        room_booking_api['record'](cursor, room_acknowledgement, created_ids)
     conn.commit()
     conn.close()
     if not teacher_linked:
@@ -50781,3 +50837,6 @@ install_extra_charges(app, globals())
 
 from autopay_queue import install_autopay_queue
 install_autopay_queue(app, globals())
+
+from teacher_room_booking import register_teacher_room_booking
+register_teacher_room_booking(app, globals())

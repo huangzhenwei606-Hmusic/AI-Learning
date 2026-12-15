@@ -8,7 +8,7 @@ import unittest
 from urllib.parse import quote, urlencode
 
 
-def render_availability(rows, co_teachers=(), location=''):
+def render_availability(rows, co_teachers=(), location='', teacher_view=False):
     conn = sqlite3.connect(':memory:')
     conn.executescript('''
     CREATE TABLE studio_locations(id, location_name, active, sort_order);
@@ -24,7 +24,10 @@ def render_availability(rows, co_teachers=(), location=''):
     fn.decorator_list=[]
     minute=lambda t:int(t.split(':')[0])*60+int(t.split(':')[1])
     time_text=lambda m:f'{m//60:02}:{m%60:02}'
-    scope=dict(ensure_calendar_lesson_panel_schema=lambda:None,require_owner=lambda:True,require_teacher=lambda:False,
+    scope=dict(ensure_calendar_lesson_panel_schema=lambda:None,require_owner=lambda:not teacher_view,require_teacher=lambda:teacher_view,
+        session={'teacher_name':'Viewer'},teacher_has_permission=lambda *a:True,
+        hstudio_teacher_dark_shell=lambda teacher,unread,content,**kw:content,
+        get_unread_message_count=lambda *a:0,get_missing_homework_count=lambda *a:0,
         request=SimpleNamespace(values={'selected_date':'2026-12-09','start_time':'15:45','duration':'45','location_id':location}),
         date=date,datetime=datetime,sqlite3=SimpleNamespace(connect=lambda _:conn),
         sqlite_table_exists=lambda c,t:bool(c.execute('SELECT name FROM sqlite_master WHERE name=?',(t,)).fetchone()),
@@ -57,6 +60,11 @@ class RoomAvailabilityTests(unittest.TestCase):
         self.assertIn('In use by: Yidan Sun, Xu Huang, Teacher not assigned',html)
         self.assertIn('ra-block conflict',html)
         self.assertIn('ra-block booked compact',html)
+
+    def test_teacher_html_hides_names_including_titles_and_labels(self):
+        html=render_availability([(1,'15:45',45,'scheduled',1,'',1,'SECRET OTHER TEACHER')],[(1,'SECRET CO TEACHER')],teacher_view=True)
+        self.assertNotIn('SECRET',html)
+        self.assertIn('Booked',html)
 
     def test_location_filter_excludes_other_teachers(self):
         html=render_availability([(1,'15:45',45,'scheduled',2,'',2,'Other Campus Teacher')],location='1')
