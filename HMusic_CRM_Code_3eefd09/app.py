@@ -21037,6 +21037,8 @@ def ensure_postgres_guardian_billing_schema():
     FROM invoice_allocations
     WHERE status = 'processing'
       AND stripe_checkout_session_id IS NULL
+      AND stripe_payment_intent_id IS NULL
+      AND (lock_token IS NULL OR lock_token NOT LIKE 'autopay:%')
       AND locked_at IS NOT NULL
       AND CAST(locked_at AS TIMESTAMP) < CURRENT_TIMESTAMP - INTERVAL '15 minutes'
     """)
@@ -21047,6 +21049,8 @@ def ensure_postgres_guardian_billing_schema():
         locked_at = NULL, updated_at = ?
     WHERE status = 'processing'
       AND stripe_checkout_session_id IS NULL
+      AND stripe_payment_intent_id IS NULL
+      AND (lock_token IS NULL OR lock_token NOT LIKE 'autopay:%')
       AND locked_at IS NOT NULL
       AND CAST(locked_at AS TIMESTAMP) < CURRENT_TIMESTAMP - INTERVAL '15 minutes'
     """, (datetime.now().strftime("%Y-%m-%d %H:%M"),))
