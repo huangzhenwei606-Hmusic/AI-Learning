@@ -39,6 +39,9 @@ class TimelineTests(unittest.TestCase):
         with self.client.session_transaction() as s:s.clear();s['teacher_name']='Teacher'
         self.assertEqual(self.client.get('/api/owner/room_timeline').status_code,403)
         self.assertEqual(self.client.post('/api/owner/room_timeline',json=a).status_code,403)
+    def test_page_has_csrf_injection_anchor(self):
+        self.assertIn(b"</head>",self.client.get("/owner/room_timeline").data)
+
     def test_actual_lessons_unchanged(self):
         self.get();c=sqlite3.connect(self.db);c.execute("INSERT INTO schedule VALUES(1,'2026-12-14','16:00',30,'scheduled',1,1,'Room 1/ Piano','1101 Marlin FC')");c.commit();c.close()
         self.assertEqual(len(self.get()['actual']),1)
