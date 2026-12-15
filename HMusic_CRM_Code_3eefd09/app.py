@@ -38438,7 +38438,7 @@ table {{font-size:11px}} th,td {{padding:8px}} .section>table {{min-width:540px}
                 <button type="submit">View</button>
             </form>
 
-            <p><a href="/owner/room_conflict_overrides">Teacher room conflict overrides</a></p>
+            <p><a href="/owner/room_timeline">Room timeline &amp; fixed teacher arrangements</a> · <a href="/owner/room_conflict_overrides">Teacher room conflict overrides</a></p>
             <h2>Business Snapshot</h2>
             <div class="card-grid">
                 <div class="card">
@@ -50840,3 +50840,6 @@ install_autopay_queue(app, globals())
 
 from teacher_room_booking import register_teacher_room_booking
 register_teacher_room_booking(app, globals())
+
+from owner_room_timeline import register_owner_room_timeline
+register_owner_room_timeline(app, globals())

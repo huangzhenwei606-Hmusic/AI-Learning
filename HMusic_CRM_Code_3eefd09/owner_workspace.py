@@ -22,7 +22,7 @@ def workspace_section(path):
         (r'^/(?:teacher|teachers)', '/teachers'),
         (r'^/(?:calendar|add_schedule|edit_schedule)', '/calendar'),
         (r'^/(?:message|messages|message_thread|notifications|notification|owner_message)', '/messages'),
-        (r'^/(?:owner_event_room_bookings|locations_rooms|events|event)', '/owner_event_room_bookings'),
+        (r'^/(?:owner/room_timeline|owner/room_conflict_overrides|room_availability|owner_event_room_bookings|locations_rooms|events|event)', '/owner_event_room_bookings'),
         (r'^/(?:owner_settings|settings|billing_settings|notification_templates|teacher_permissions)(?:/|$)', '/owner_settings'),
     ):
         if re.match(pattern, path): return section

@@ -1,0 +1,100 @@
+{
+  "rooms": [
+    "1101_1",
+    "1101_3",
+    "1101_2",
+    "951 D_1",
+    "951 D_2",
+    "951 D_3",
+    "951 M_1",
+    "951 M_2",
+    "951 M_3",
+    "951 M_4"
+  ],
+  "weekly": {
+    "Mon": [
+      "Xueyang Wang (Mike)",
+      "Jessie Gong",
+      null,
+      "Chloe Lu",
+      "Yidan Sun",
+      "Jason Kim",
+      "Halley Hsieh",
+      "Joanna Guo",
+      "Hyewon Shin",
+      "Claire Chen"
+    ],
+    "Tue": [
+      "Jenny Lee",
+      "Chloe Lu",
+      "Yichi Dang",
+      "Mia Li",
+      "Yidan Sun",
+      "Xueyang Wang",
+      null,
+      "Jason Kim",
+      "Hyewon Shin",
+      null
+    ],
+    "Wed": [
+      "Jenny Lee",
+      "Chloe Lu",
+      "Xueyang Wang",
+      "Claire Chen",
+      null,
+      "Chloe Lu",
+      null,
+      "Jason Kim",
+      "Hyewon Shin",
+      null
+    ],
+    "Thu": [
+      "Jenny Lee",
+      "Mia Li",
+      "Jessie Gong",
+      "Yichi Dang",
+      "Yidan Sun",
+      "Xueyang Wang",
+      null,
+      "Jason Kim",
+      "Hyewon Shin",
+      "Claire Chen"
+    ],
+    "Fri": [
+      "Jenny Lee",
+      "Mia Li",
+      "Chloe Lu",
+      "Xueyang Wang",
+      "Yidan Sun",
+      "Yichi Dang",
+      "Xu Huang",
+      "Jessie Gong",
+      "Xu Huang",
+      "Claire Chen"
+    ],
+    "Sat": [
+      "Manual",
+      "Manual",
+      "Manual",
+      "Manual",
+      "Manual",
+      "Manual",
+      "Manual",
+      "Manual",
+      "Manual",
+      "Manual"
+    ],
+    "Sun": [
+      "Jenny Lee",
+      "Chloe Lu",
+      "Jessie Gong",
+      "Mia Li",
+      "Yichi Dang",
+      "Xueyang Wang",
+      "Xu Huang",
+      "Halley Hsieh",
+      "Claire Chen",
+      "Hyewon Shin"
+    ]
+  }
+}
