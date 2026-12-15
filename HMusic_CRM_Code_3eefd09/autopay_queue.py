@@ -27,6 +27,26 @@ def ensure_schema(cur):
     )''')
 
 
+def restore_processing_reservations(cur):
+    """Repair only reservations reopened by legacy cleanup; never submit a debit."""
+    cur.execute("""UPDATE invoice_allocations SET status='processing',payment_method='Stripe ACH',
+        lock_token='autopay:' || invoice_id
+        WHERE status='unpaid' AND EXISTS (
+            SELECT 1 FROM invoice_autopay_queue q JOIN invoices i ON i.id=q.invoice_id
+            WHERE q.allocation_id=invoice_allocations.id AND q.invoice_id=invoice_allocations.invoice_id
+            AND q.parent_id=invoice_allocations.parent_id AND q.status='processing'
+            AND q.payment_intent_id IS NOT NULL AND q.payment_intent_id=invoice_allocations.stripe_payment_intent_id
+            AND q.payment_intent_id=i.stripe_payment_intent_id AND i.status='unpaid'
+            AND i.autopay_status='processing')""")
+    cur.execute("""UPDATE invoices SET status='stripe_processing'
+        WHERE status='unpaid' AND autopay_status='processing' AND EXISTS (
+            SELECT 1 FROM invoice_autopay_queue q JOIN invoice_allocations a ON a.id=q.allocation_id
+            WHERE q.invoice_id=invoices.id AND q.status='processing' AND a.status='processing'
+            AND a.invoice_id=invoices.id AND a.parent_id=q.parent_id
+            AND q.payment_intent_id=invoices.stripe_payment_intent_id
+            AND q.payment_intent_id=a.stripe_payment_intent_id)""")
+
+
 def queue_labels(connect):
     conn = connect('hmusic.db')
     try:
@@ -113,6 +133,7 @@ def process_one(env):
     try:
         cur = conn.cursor()
         ensure_schema(cur)
+        restore_processing_reservations(cur)
         # A worker crash is ambiguous: never retry a potentially submitted debit.
         cur.execute("UPDATE invoice_autopay_queue SET status='needs_review',result='Submission interrupted; reconcile Stripe before retrying.' WHERE status='submitting' AND updated_at<?",
                     ((datetime.now(timezone.utc)-timedelta(minutes=15)).isoformat(),))
@@ -191,6 +212,7 @@ def install_autopay_queue(app, env):
         conn = env['sqlite3'].connect('hmusic.db')
         try:
             ensure_schema(conn.cursor())
+            restore_processing_reservations(conn.cursor())
             receipt_schema(conn.cursor())
             family_schema(conn.cursor())
             conn.commit()

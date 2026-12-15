@@ -118,6 +118,36 @@ class AutoPayQueueTest(unittest.TestCase):
         self.assertEqual(response[1],409)
         self.assertEqual(self.rows('SELECT amount,charge_lessons FROM invoices'),[(1100,20)])
 
+    def test_legacy_cleanup_cannot_reopen_bank_or_autopay_reservations(self):
+        import ast
+        source=ast.parse(Path('app.py').read_text())
+        helper=next(n for n in source.body if isinstance(n,ast.FunctionDef) and n.name=='ensure_postgres_guardian_billing_schema')
+        statements=[n.value for n in ast.walk(helper) if isinstance(n,ast.Constant) and isinstance(n.value,str)
+                    and "INTERVAL '15 minutes'" in n.value and 'stripe_checkout_session_id IS NULL' in n.value]
+        self.assertEqual(len(statements),2)
+        db=sqlite3.connect(':memory:');self.addCleanup(db.close)
+        db.executescript("""CREATE TABLE invoice_allocations(invoice_id,status,payment_method,lock_token,locked_at,stripe_checkout_session_id,stripe_payment_intent_id,updated_at);
+            INSERT INTO invoice_allocations VALUES(1,'processing','Stripe ACH',NULL,'2020-01-01',NULL,'pi_bank',NULL);
+            INSERT INTO invoice_allocations VALUES(2,'processing','Stripe ACH','autopay:2','2020-01-01',NULL,NULL,NULL);
+            INSERT INTO invoice_allocations VALUES(3,'processing',NULL,'checkout-temp','2020-01-01',NULL,NULL,NULL);""")
+        for sql in statements:
+            sql=sql.replace("CAST(locked_at AS TIMESTAMP) < CURRENT_TIMESTAMP - INTERVAL '15 minutes'", "locked_at < '2030-01-01'")
+            result=db.execute(sql,('now',) if '?' in sql else ())
+            if sql.strip().startswith('SELECT'):self.assertEqual(result.fetchall(),[(3,)])
+        self.assertEqual(db.execute('SELECT status FROM invoice_allocations ORDER BY invoice_id').fetchall(),[('processing',),('processing',),('unpaid',)])
+
+    def test_repair_reopened_bank_reservation_never_recharges_or_marks_paid(self):
+        from autopay_queue import restore_processing_reservations
+        self.queue();process_one(self.env)
+        with self.connect() as c:
+            c.execute("UPDATE invoices SET status='unpaid'")
+            c.execute("UPDATE invoice_allocations SET status='unpaid',payment_method=NULL,lock_token=NULL")
+            restore_processing_reservations(c.cursor())
+        self.assertEqual(self.rows('SELECT status FROM invoices'),[('stripe_processing',)])
+        self.assertEqual(self.rows('SELECT status,payment_method,lock_token FROM invoice_allocations'),[('processing','Stripe ACH','autopay:350')])
+        self.assertFalse(process_one(self.env));self.env['stripe'].PaymentIntent.create.assert_called_once()
+        self.env['finalize_stripe_invoice_payment'].assert_not_called()
+
     def test_wrong_bank_customer_does_not_charge(self):
         self.queue();self.env['stripe'].PaymentMethod.retrieve.return_value={'type':'us_bank_account','customer':'cus_other'}
         process_one(self.env);self.env['stripe'].PaymentIntent.create.assert_not_called()
