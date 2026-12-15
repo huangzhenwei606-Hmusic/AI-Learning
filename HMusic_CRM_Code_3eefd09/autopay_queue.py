@@ -27,6 +27,19 @@ def ensure_schema(cur):
     )''')
 
 
+def queue_labels(connect):
+    conn = connect('hmusic.db')
+    try:
+        ensure_schema(conn.cursor())
+        conn.commit()
+        cur = conn.cursor()
+        cur.execute("SELECT invoice_id,status FROM invoice_autopay_queue WHERE status IN ('queued','submitting','needs_review')")
+        labels = {'queued':'AutoPay queued', 'submitting':'AutoPay submitting', 'needs_review':'AutoPay needs review'}
+        return {iid:labels[state] for iid,state in cur.fetchall()}
+    finally:
+        conn.close()
+
+
 def candidate(cur, invoice_id, env):
     cur.execute('''SELECT student_name,amount,status,charge_lessons,enrollment_id,
         stripe_payment_intent_id,stripe_checkout_session_id FROM invoices WHERE id=?''', (invoice_id,))

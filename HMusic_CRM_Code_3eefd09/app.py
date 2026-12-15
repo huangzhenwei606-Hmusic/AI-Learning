@@ -19090,6 +19090,8 @@ def invoices():
     conn.commit()
     conn.close()
 
+    from autopay_queue import queue_labels
+    autopay_queue_labels = queue_labels(sqlite3.connect)
     from stripe_owner_status import owner_payment_states, owner_status_label
     visible_invoice_ids = {row[0] for row in invoice_rows}
     ach_live_states = owner_payment_states(stripe if configure_stripe() else None,
@@ -19209,8 +19211,9 @@ def invoices():
                 if parent_id else '<div class="email-warning">No parent profile linked</div>'
             )
         )
-        status_safe = escape(owner_status_label(ach_live_states[invoice_id])
-                             if invoice_id in ach_live_states else status_label(status))
+        status_safe = escape(autopay_queue_labels.get(invoice_id) or
+                             (owner_status_label(ach_live_states[invoice_id])
+                              if invoice_id in ach_live_states else status_label(status)))
         type_safe = escape(type_label(invoice_type))
         action_html = (
             f'<a class="row-action" href="/edit_invoice/{invoice_id}">Edit</a>'
