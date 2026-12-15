@@ -96,6 +96,27 @@ class AutoPayQueueTest(unittest.TestCase):
         self.env['stripe'].PaymentIntent.create.assert_not_called()
         self.assertEqual(self.rows('SELECT status FROM invoice_autopay_queue'),[('needs_review',)])
 
+    def test_changed_invoice_between_validation_and_reservation_is_rejected(self):
+        with self.connect() as c:
+            item=candidate(c.cursor(),350,self.env)
+            c.execute('UPDATE invoices SET charge_lessons=10')
+            with self.assertRaises(ValueError):enqueue(c.cursor(),item,'owner')
+        self.assertEqual(self.rows('SELECT * FROM invoice_autopay_queue'),[])
+
+    def test_invoice_edit_cannot_change_reserved_payment(self):
+        import ast
+        from flask import request, redirect
+        self.queue()
+        node=next(n for n in ast.parse(Path('app.py').read_text()).body if isinstance(n,ast.FunctionDef) and n.name=='edit_invoice')
+        node.decorator_list=[]
+        scope=dict(request=request,redirect=redirect,require_owner=lambda:True,
+                   ensure_v321_schema=lambda:None,sqlite3=self.env['sqlite3'])
+        exec(compile(ast.Module(body=[node],type_ignores=[]),'app.py','exec'),scope)
+        with self.app.test_request_context('/edit_invoice/350',method='POST',data={'amount':'1'}):
+            response=scope['edit_invoice'](350)
+        self.assertEqual(response[1],409)
+        self.assertEqual(self.rows('SELECT amount,charge_lessons FROM invoices'),[(1100,20)])
+
     def test_wrong_bank_customer_does_not_charge(self):
         self.queue();self.env['stripe'].PaymentMethod.retrieve.return_value={'type':'us_bank_account','customer':'cus_other'}
         process_one(self.env);self.env['stripe'].PaymentIntent.create.assert_not_called()

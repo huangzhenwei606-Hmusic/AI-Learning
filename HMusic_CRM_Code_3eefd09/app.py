@@ -6761,6 +6761,14 @@ def edit_invoice(invoice_id):
     ensure_v321_schema()
     conn = sqlite3.connect("hmusic.db")
     cursor = conn.cursor()
+    if request.method == "POST":
+        # Serialize edits against AutoPay/checkout reservation on the same invoice.
+        cursor.execute("""UPDATE invoices SET status=status WHERE id=?
+            AND status NOT IN ('stripe_processing','payment_processing')""", (invoice_id,))
+        if cursor.rowcount != 1:
+            conn.rollback()
+            conn.close()
+            return "<h1>Payment is reserved or processing</h1><p>Review the payment before changing invoice amounts or lesson credits.</p>", 409
     cursor.execute("""
     SELECT
         i.id,

@@ -90,7 +90,9 @@ def enqueue(cur, item, actor):
     now = datetime.now(timezone.utc).isoformat()
     cur.execute('''UPDATE invoices SET status='stripe_processing',autopay_status='autopay_queued'
         WHERE id=? AND status IN ('pending_owner_approval','unpaid')
-        AND stripe_payment_intent_id IS NULL AND stripe_checkout_session_id IS NULL''', (item['invoice_id'],))
+        AND stripe_payment_intent_id IS NULL AND stripe_checkout_session_id IS NULL
+        AND amount=? AND charge_lessons=? AND student_name=? AND enrollment_id=?''',
+        (item['invoice_id'],item['amount_cents']/100,item['lessons'],item['student'],item['enrollment_id']))
     if cur.rowcount != 1:
         raise ValueError('Invoice changed. Review it again.')
     cur.execute('''UPDATE invoice_allocations SET status='processing',payment_method='Stripe ACH',
