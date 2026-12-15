@@ -25,6 +25,7 @@ class AutoPayQueueTest(unittest.TestCase):
             c.executescript('''CREATE TABLE invoices(id INTEGER PRIMARY KEY,student_name,amount,status,charge_lessons,enrollment_id,stripe_payment_intent_id,stripe_checkout_session_id,autopay_status);
                 CREATE TABLE invoice_allocations(id INTEGER PRIMARY KEY,invoice_id,parent_id,amount,status,stripe_checkout_session_id,stripe_payment_intent_id,payment_method,lock_token,locked_at,updated_at);
                 CREATE TABLE parent_billing_profiles(parent_id,stripe_customer_id,stripe_payment_method_id,autopay_enabled,ach_enabled,status);
+                CREATE TABLE notification_delivery_queue(id INTEGER PRIMARY KEY,status);
                 CREATE TABLE parent_profiles(id,parent_name,email);
                 INSERT INTO invoices VALUES(350,'Kimi',1100,'pending_owner_approval',20,144,NULL,NULL,NULL);
                 INSERT INTO invoice_allocations(id,invoice_id,parent_id,amount,status) VALUES(1,350,5142,1100,'unpaid');
