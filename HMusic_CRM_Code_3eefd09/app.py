@@ -38220,6 +38220,8 @@ def executive_dashboard():
     <html>
     <head>
         <title>Executive Dashboard Pro</title>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
         <style>
             body {{
                 font-family: Arial, sans-serif;
@@ -38345,6 +38347,32 @@ def executive_dashboard():
                 background: #fee2e2;
                 color: #991b1b;
             }}
+.owner-mobile-nav {{display:none}}
+@media(max-width:767px) {{
+body {{margin:0;padding:16px 14px calc(90px + env(safe-area-inset-bottom));font-size:12px;color:#192136}}
+.container {{width:100%;min-width:0}}
+.header {{flex-direction:column;align-items:stretch;gap:14px;margin-bottom:16px}}
+.header h1 {{font-size:23px;line-height:1.2;margin:0;letter-spacing:-.4px}}
+.header p {{font-size:12px;margin:5px 0 0}}
+.header>div:last-child {{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}}
+.header a.button {{margin:0;padding:11px 4px;text-align:center;min-height:44px;font-size:12px;border-radius:10px;box-sizing:border-box}}
+.container>form {{display:flex;align-items:center;flex-wrap:wrap;gap:8px;background:white;padding:10px;border:1px solid #e5e7eb;border-radius:12px;margin-bottom:18px}}
+.container>form input {{flex:1;min-width:0;max-width:100%;font-size:16px;min-height:44px;box-sizing:border-box}}
+.container>form button {{min-height:44px;padding:10px 16px}}
+h2 {{font-size:16px;line-height:1.3;margin:20px 0 10px}}
+.card-grid {{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-bottom:18px}}
+.card {{min-width:0;padding:12px;border-radius:12px;box-shadow:0 2px 6px #00000008;overflow-wrap:anywhere}}
+.label {{font-size:11px;line-height:1.35}} .value {{font-size:24px;line-height:1.2;margin-top:7px;letter-spacing:-.5px}} .sub {{font-size:10px;line-height:1.4;margin-top:4px}}
+.section {{min-width:0;padding:12px;border-radius:12px;margin-bottom:14px;overflow-x:auto;-webkit-overflow-scrolling:touch}}
+.section h2:first-child {{margin-top:3px}}
+.two-col {{grid-template-columns:minmax(0,1fr);gap:0}}
+table {{font-size:11px}} th,td {{padding:8px}} .section>table {{min-width:540px}}
+.section a.button {{min-height:44px;padding:12px;font-size:12px;box-sizing:border-box}}
+.risk-badge {{font-size:10px;min-width:40px}}
+.owner-mobile-nav {{position:fixed;bottom:0;left:0;right:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:white;border-top:1px solid #e5e7eb;z-index:100}}
+.owner-mobile-nav a {{display:flex;align-items:center;justify-content:center;min-height:44px;color:#666b80;text-decoration:none;font-size:11px}}
+.owner-mobile-nav a[aria-current] {{color:#5b5cff;background:#eeeeff;border-radius:10px}}
+}}
         </style>
     </head>
 
@@ -38550,6 +38578,7 @@ def executive_dashboard():
             </div>
 
         </div>
+<nav class="owner-mobile-nav" aria-label="Owner mobile navigation"><a href="/executive_dashboard?month={selected_month}" aria-current="page">Overview</a><a href="/calendar">Calendar</a><a href="/invoices">Invoices</a><a href="/">Home</a></nav>
     </body>
     </html>
     """
