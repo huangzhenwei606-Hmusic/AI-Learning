@@ -4,7 +4,7 @@ import json
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from flask import render_template
 
-NAV = [("/", "Overview"), ("/calendar", "Calendar"), ("/admissions", "Admissions & enrollment"), ("/students", "Students & families"), ("/invoices", "Billing"), ("/teachers", "Teachers"), ("/messages", "Messages"), ("/owner_event_room_bookings", "Events & rooms"), ("/director", "School office"), ("/owner/directors", "Director permissions"), ("/owner_settings", "Settings")]
+NAV = [("/", "Overview"), ("/calendar", "Calendar"), ("/admissions", "Admissions & enrollment"), ("/students", "Students & families"), ("/invoices", "Billing"), ("/teachers", "Teachers"), ("/messages", "Messages"), ("/owner/room_timeline", "Events & rooms"), ("/director", "School office"), ("/owner/directors", "Director permissions"), ("/owner_settings", "Settings")]
 
 
 # Public family journeys stay independent of the signed-in manager workspace.
@@ -22,7 +22,7 @@ def workspace_section(path):
         (r'^/(?:teacher|teachers)', '/teachers'),
         (r'^/(?:calendar|add_schedule|edit_schedule)', '/calendar'),
         (r'^/(?:message|messages|message_thread|notifications|notification|owner_message)', '/messages'),
-        (r'^/(?:owner/room_timeline|owner/room_conflict_overrides|room_availability|owner_event_room_bookings|locations_rooms|events|event)', '/owner_event_room_bookings'),
+        (r'^/(?:owner/room_timeline|owner/room_conflict_overrides|room_availability|owner_event_room_bookings|locations_rooms|events|event)', '/owner/room_timeline'),
         (r'^/(?:owner_settings|settings|billing_settings|notification_templates|teacher_permissions)(?:/|$)', '/owner_settings'),
     ):
         if re.match(pattern, path): return section
