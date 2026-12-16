@@ -62,23 +62,38 @@ def register_owner_room_timeline(app,api):
     @app.get('/owner/room_timeline')
     def owner_room_timeline():
         authorized(); prepare()
-        return render_template('owner_room_timeline.html',today=date.today().isoformat())
+        return render_template('owner_room_timeline.html',today=api.get('hmusic_today',date.today)().isoformat())
     @app.get('/api/owner/room_timeline')
     def owner_room_timeline_data():
         authorized(); prepare()
-        day=date.fromisoformat(request.args.get('date',date.today().isoformat()))
+        day=date.fromisoformat(request.args.get('date',api.get('hmusic_today',date.today)().isoformat()))
         conn=connect()
         try:
             c=conn.cursor(); available=rooms(c)
             c.execute('SELECT id,weekday,room_id,teacher,start_time,end_time,version FROM owner_room_allocations WHERE weekday=? ORDER BY start_time,id',(day.weekday(),))
             allocations=[dict(zip(('id','weekday','room_id','teacher','start_time','end_time','version'),r)) for r in c.fetchall()]
+            # Names are loaded only behind the owner authorization guard.
+            c.execute('SELECT id,teacher FROM schedule WHERE lesson_date=?',(day.isoformat(),))
+            lesson_teachers={r[0]:[r[1]] if r[1] else [] for r in c.fetchall()}
+            if api['sqlite_table_exists'](c,'group_session_teachers'):
+                c.execute('SELECT t.schedule_id,t.teacher_name FROM group_session_teachers t JOIN schedule s ON s.id=t.schedule_id WHERE s.lesson_date=?',(day.isoformat(),))
+                for sid,name in c.fetchall():
+                    if name and name not in lesson_teachers.setdefault(sid,[]): lesson_teachers[sid].append(name)
+            reservations={}
+            if api['sqlite_table_exists'](c,'event_room_bookings'):
+                c.execute('SELECT id,teacher_name,title FROM event_room_bookings WHERE booking_date=?',(day.isoformat(),))
+                reservations={r[0]:{'teacher':r[1] or '', 'title':r[2] or ''} for r in c.fetchall()}
             actual=[]
             for room in available:
                 seen=set()
                 for hour in range(0,24,4):
                     for item in occupancy(c,room,day.isoformat(),f'{hour:02}:00',240,api['sqlite_table_exists']):
                         key=(item['kind'],item['id'])
-                        if key not in seen: actual.append(dict(item,room_id=room['id'])); seen.add(key)
+                        if key not in seen:
+                            names=lesson_teachers.get(item['id'],[]) if item['kind']=='lesson' else []
+                            reservation=reservations.get(item['id'],{}) if item['kind']=='room_booking' else {}
+                            actual.append(dict(item,room_id=room['id'],teacher=', '.join(names) if names else reservation.get('teacher',''),title=reservation.get('title','')))
+                            seen.add(key)
             return jsonify(rooms=available,allocations=allocations,actual=actual,weekday=day.weekday())
         finally: conn.close()
     @app.post('/api/owner/room_timeline')
