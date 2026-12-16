@@ -182,7 +182,20 @@ def register_teacher_room_booking(app, api):
             c.execute('SELECT id,name,duration FROM course_types WHERE active=1 AND COALESCE(is_group,0)=0 ORDER BY name,duration')
             courses=c.fetchall()
         finally:conn.close()
-        return render_template('teacher_room_lesson.html',style=STYLE,students=students,courses=courses,today=datetime.now().date().isoformat())
+        today=datetime.now().date().isoformat()
+        prefill={'date':today,'time':'16:00','duration':0,'room':None}
+        try:
+            if request.args.get('date'):prefill['date']=datetime.strptime(request.args['date'],'%Y-%m-%d').date().isoformat()
+            if request.args.get('time'):prefill['time']=stamp(minute(request.args['time']))
+            if request.args.get('duration'):prefill['duration']=int(request.args['duration'])
+            if prefill['duration'] and not 5<=prefill['duration']<=240:raise ValueError()
+            if prefill['duration'] and minute(prefill['time'])+prefill['duration']>1440:raise ValueError()
+            if request.args.get('room_id'):
+                conn=connect()
+                try:prefill['room']=resolve_room(conn.cursor(),{'room_id':request.args['room_id']})
+                finally:conn.close()
+        except (ValueError,TypeError):abort(400)
+        return render_template('teacher_room_lesson.html',style=STYLE,students=students,courses=courses,today=today,prefill=prefill)
 
     @app.get('/owner/room_conflict_overrides')
     def owner_room_conflict_overrides():

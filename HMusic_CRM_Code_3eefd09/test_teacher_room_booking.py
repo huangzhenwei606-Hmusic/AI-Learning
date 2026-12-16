@@ -41,6 +41,21 @@ class RoomBookingTests(unittest.TestCase):
     def payload(self):return {'student_name':'Own student','room_id':'1','classroom':'Room 1','lesson_date':'2026-12-15','lesson_time':'16:15','course_type_id':'1','schedule_type':'one_time'}
     def prepare(self,c,values=None,dates=None):
         values=values or self.payload();return self.service['prepare'](c.cursor(),'Teacher A','Own student',resolve_room(c.cursor(),values),dates or ['2026-12-15'],values['lesson_time'],45,values)
+    def test_quick_add_prefills_canonical_room_date_and_time(self):
+        r=self.client.get('/teacher_room_lesson?date=2026-12-19&time=11:15&duration=45&room_id=2&location=FORGED')
+        self.assertEqual(r.status_code,200)
+        self.assertIn('Campus B · Room 1',r.text)
+        self.assertIn('value="2026-12-19"',r.text)
+        self.assertIn('value="11:15"',r.text)
+        self.assertNotIn('FORGED',r.text)
+        self.assertNotIn('SECRET',r.text)
+        self.assertIn('Check &amp; review selected room',r.text)
+    def test_quick_add_rejects_invalid_prefill_and_permission(self):
+        for query in ['room_id=999','date=bad','time=25:00','duration=-1','time=23:45&duration=45']:
+            self.assertEqual(self.client.get('/teacher_room_lesson?'+query).status_code,400)
+        self.allowed=False
+        self.assertEqual(self.client.get('/teacher_room_lesson?room_id=2').status_code,403)
+
     def test_live_lookup_redacts_private_fields(self):
         r=self.client.get('/api/teacher/room_options?date=2026-12-15&time=16:15&course_type_id=1&student=Own+student')
         self.assertEqual(r.status_code,200);self.assertNotIn('SECRET',r.text)

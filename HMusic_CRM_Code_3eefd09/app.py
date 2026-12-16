@@ -12730,6 +12730,10 @@ def room_availability():
             if teacher_name and teacher_name not in names:
                 names.append(teacher_name)
 
+    event_rows = []
+    if is_teacher and sqlite_table_exists(cursor, "event_room_bookings"):
+        cursor.execute("SELECT id,start_time,end_time,location_name FROM event_room_bookings WHERE booking_date=? AND status IN ('pending','approved')", (selected_date,))
+        event_rows = cursor.fetchall()
     conn.close()
 
     location_options = '<option value="">All locations</option>'
@@ -12753,6 +12757,9 @@ def room_availability():
             )
         return f"<html><body>{empty_content}<p><a href='/locations_rooms'>Locations & Rooms</a> <a href='/calendar'>Calendar</a></p></body></html>"
 
+    if is_teacher:
+        campus_order = {'1101 Marlin FC':0,'951D Edgewater FC':1,'951M Edgewater FC':2,'2307 Jefferson RWC':3}
+        rooms.sort(key=lambda r: (campus_order.get(r[3],4),r[3]))
     room_count = len(rooms)
     def room_identity_html(room):
         return (f'<strong class="ra-room-name">{escape(room[2] or "Room")}</strong>'
@@ -12784,14 +12791,24 @@ def room_availability():
             except Exception:
                 duration = 30
             end = start + max(5, duration)
-            if end <= day_start or start >= day_end:
-                continue
             if room_lesson_matches(room, lesson):
                 blocks.append({
-                    "start": max(day_start, start),
-                    "end": min(day_end, end),
+                    "start": start,
+                    "end": end,
                     "teachers": lesson_teachers.get(lesson[0], []),
                 })
+        if is_teacher:
+            labels = {str(room[2] or '').strip().casefold(), str(room[3] or '').strip().casefold(), (str(room[3] or '')+' · '+str(room[2] or '')).strip().casefold()}
+            for _, left, right, place in event_rows:
+                if str(place or '').strip().casefold() not in labels:
+                    continue
+                try:
+                    begin, finish = minutes_from_time_text(left), minutes_from_time_text(right)
+                    if begin is None or finish is None or finish <= begin:
+                        begin, finish = 0, 1440
+                except Exception:
+                    begin, finish = 0, 1440
+                blocks.append({'start': begin, 'end': finish, 'teachers': []})
         return blocks
 
     room_blocks = {room[0]: lesson_blocks_for_room(room) for room in rooms}
@@ -12879,10 +12896,19 @@ def room_availability():
     )
     selected_rows = ""
     available_count = 0
+    can_add_room_lesson = is_teacher and teacher_has_permission(session.get("teacher_name"), "add_own_schedule")
+    previous_location = None
     for room in rooms:
+        if is_teacher and previous_location != room[1]:
+            selected_rows += f'<h3 class="ra-campus-group">{escape(room[3] or "Location")}</h3>'
+        previous_location = room[1]
         status = block_status(room[0], selected_start_minutes, selected_end_minutes)
         if status == "available":
             available_count += 1
+        quick_add = ""
+        if can_add_room_lesson and status == "available":
+            href = '/teacher_room_lesson?' + urlencode({'date': selected_date, 'time': time_text_from_minutes(selected_start_minutes), 'duration': selected_duration, 'room_id': room[0]})
+            quick_add = f'<a class="ra-btn primary ra-quick-add" href="{escape(href, quote=True)}">＋加课</a>'
         selected_rows += f"""
         <div class="ra-fit-row">
             <div class="ra-fit-room">{room_identity_html(room)}</div>
@@ -12891,7 +12917,8 @@ def room_availability():
                 <small>{'Clear for full duration' if status == 'available' else 'Overlaps booking(s)' if status == 'booked' else 'Overlaps multiple bookings'}</small>
             </div>
             <span class="ra-fit-status {status}">{block_label(status)}</span>
-            {('<div class="ra-fit-teachers">In use by: ' + escape(teacher_label(room[0], selected_start_minutes, selected_end_minutes)) + '</div>') if status != 'available' else ''}
+            {quick_add}
+            {('<div class="ra-fit-teachers">In use by: ' + escape(teacher_label(room[0], selected_start_minutes, selected_end_minutes)) + '</div>') if status != 'available' and not is_teacher else ''}
         </div>
         """
 
@@ -12902,6 +12929,8 @@ def room_availability():
         f"/add_schedule?{urlencode({'start_date': selected_date, 'return_to': '/room_availability'})}"
     )
     shell_class = " teacher-mode" if is_teacher else ""
+    mobile_toggle = """<button class="ra-btn ra-mobile-toggle" type="button" aria-expanded="false" onclick="const p=this.closest('.room-avail');const open=p.classList.toggle('ra-show-timeline');this.setAttribute('aria-expanded',open);this.textContent=open?'Hide full-day timeline':'View full-day timeline'">View full-day timeline</button>""" if is_teacher else ''
+    availability_description = 'Choose a time, then add a lesson directly from an available room. Other bookings show status only.' if is_teacher else 'Room availability by location, with teachers shown on occupied time slots.'
     page_html = f"""
     <style>
         .room-avail{{color:#17202a}}
@@ -12949,6 +12978,33 @@ def room_availability():
         .ra-fit-status.available{{background:#e9f8ef;color:#16803c}}.ra-fit-status.booked{{background:#eef1f5;color:#536173}}.ra-fit-status.conflict{{background:#fff0ef;color:#b42318}}
         .ra-note{{padding:10px 12px;color:#344054;font-size:12px;line-height:1.45}}.ra-note b{{color:#111827}}
         .room-avail-empty{{background:#fff;border:1px solid #e3e7ee;border-radius:10px;padding:22px}}
+        .ra-quick-add{{grid-column:2;grid-row:3;display:inline-flex;align-items:center;justify-content:center;min-height:32px}}
+        .ra-campus-group{{margin:0;padding:9px 12px;background:#f1f4fa;border-top:3px solid #9daed1;font-size:12px}}
+        .ra-mobile-toggle{{display:none}}
+        @media(max-width:700px){{
+            .teacher-mode .room-avail-layout{{display:flex;flex-direction:column;min-height:0}}
+            .teacher-mode .ra-side{{order:0;padding:8px;background:#f7f9fc}}
+            .teacher-mode .ra-timeline-wrap{{order:1;display:none;max-height:65vh}}
+            .teacher-mode.ra-show-timeline .ra-timeline-wrap{{display:block}}
+            .teacher-mode .ra-mobile-toggle{{display:inline-flex;align-items:center;min-height:36px}}
+            .teacher-mode .room-avail-top{{padding:10px;gap:8px}}
+            .teacher-mode .room-avail-title h1{{font-size:18px}}
+            .teacher-mode .room-avail-title p{{font-size:12px}}
+            .teacher-mode .room-avail-toolbar{{padding:10px;display:block}}
+            .teacher-mode .room-avail-filters{{display:grid;grid-template-columns:1fr 1fr;gap:7px}}
+            .teacher-mode .room-avail-filters input,.teacher-mode .room-avail-filters select{{width:100%;min-width:0;height:38px;font-size:16px;padding:4px 6px}}
+            .teacher-mode .ra-legend{{margin-top:8px;gap:5px}}
+            .teacher-mode .ra-legend span{{font-size:10px;height:24px}}
+            .teacher-mode .ra-fit-row{{padding:10px;gap:5px 8px}}
+            .teacher-mode .ra-fit-row .ra-room-name{{font-size:13px}}
+            .teacher-mode .ra-fit-row .ra-location-name{{display:none}}
+            .teacher-mode .ra-fit-row>div:nth-child(2){{font-size:12px}}
+            .teacher-mode .ra-fit-row small{{font-size:11px}}
+            .teacher-mode .ra-fit-status{{font-size:10px;padding:3px 6px}}
+            .teacher-mode .ra-quick-add{{grid-row:2;min-height:36px;font-size:12px}}
+            .teacher-mode .ra-panel-head{{padding:10px}}
+            .teacher-mode .ra-side .ra-panel + .ra-panel{{display:none}}
+        }}
         @media(max-width:900px){{.room-avail-top,.room-avail-toolbar{{align-items:flex-start;flex-direction:column}}.room-avail-layout{{grid-template-columns:1fr}}.ra-timeline-wrap{{border-right:0}}}}
     </style>
     <div class="room-avail{shell_class}">
@@ -12956,19 +13012,20 @@ def room_availability():
             <div class="room-avail-top">
                 <div class="room-avail-title">
                     <h1>Room Availability</h1>
-                    <p>Room availability by location, with teachers shown on occupied time slots.</p>
+                    <p>{availability_description}</p>
                 </div>
                 <div class="room-avail-actions">
                     <a class="ra-btn" href="{back_href}">Back</a>
+                    {mobile_toggle}
                     <a class="ra-btn primary" href="{add_href}">Add Schedule</a>
                 </div>
             </div>
             <form class="room-avail-toolbar" method="GET" action="/room_availability">
                 <div class="room-avail-filters">
-                    <input type="date" name="selected_date" value="{escape(selected_date)}" onchange="this.form.submit()">
-                    <select name="location_id" onchange="this.form.submit()">{location_options}</select>
-                    <input type="time" name="start_time" value="{escape(time_text_from_minutes(selected_start_minutes))}" onchange="this.form.submit()">
-                    <select name="duration" onchange="this.form.submit()">
+                    <input type="date" name="selected_date" aria-label="Date" value="{escape(selected_date)}" onchange="this.form.submit()">
+                    <select name="location_id" aria-label="Location" onchange="this.form.submit()">{location_options}</select>
+                    <input type="time" name="start_time" aria-label="Start time" value="{escape(time_text_from_minutes(selected_start_minutes))}" onchange="this.form.submit()">
+                    <select name="duration" aria-label="Duration" onchange="this.form.submit()">
                         {''.join(f'<option value="{minutes}" {"selected" if minutes == selected_duration else ""}>{minutes} min</option>' for minutes in (15, 30, 45, 60, 75, 90))}
                     </select>
                     <button class="ra-btn" type="submit">View</button>
@@ -13012,8 +13069,6 @@ def room_availability():
     """
 
     if is_teacher:
-        if teacher_has_permission(session.get("teacher_name"), "add_own_schedule"):
-            page_html = '<p><a href="/teacher_room_lesson">Check live room bookings &amp; add a lesson →</a></p>' + page_html
         return hstudio_teacher_dark_shell(
             session.get("teacher_name") or "Teacher",
             get_unread_message_count("teacher", session.get("teacher_name")),

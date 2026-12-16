@@ -8,7 +8,7 @@ import unittest
 from urllib.parse import quote, urlencode
 
 
-def render_availability(rows, co_teachers=(), location='', teacher_view=False):
+def render_availability(rows, co_teachers=(), location='', teacher_view=False, can_add=True, events=()):
     conn = sqlite3.connect(':memory:')
     conn.executescript('''
     CREATE TABLE studio_locations(id, location_name, active, sort_order);
@@ -20,12 +20,14 @@ def render_availability(rows, co_teachers=(), location='', teacher_view=False):
     ''')
     conn.executemany('INSERT INTO schedule VALUES(?,?,?,?,?,?,?,?,?)', [tuple(row)+('2026-12-09',) for row in rows])
     conn.executemany('INSERT INTO group_session_teachers VALUES(?,?)',co_teachers)
+    conn.execute('CREATE TABLE event_room_bookings(id,booking_date,start_time,end_time,location_name,status)')
+    conn.executemany('INSERT INTO event_room_bookings VALUES(?,?,?,?,?,?)',events)
     fn=next(n for n in ast.parse(Path(__file__).with_name('app.py').read_text()).body if isinstance(n,ast.FunctionDef) and n.name=='room_availability')
     fn.decorator_list=[]
     minute=lambda t:int(t.split(':')[0])*60+int(t.split(':')[1])
     time_text=lambda m:f'{m//60:02}:{m%60:02}'
     scope=dict(ensure_calendar_lesson_panel_schema=lambda:None,require_owner=lambda:not teacher_view,require_teacher=lambda:teacher_view,
-        session={'teacher_name':'Viewer'},teacher_has_permission=lambda *a:True,
+        session={'teacher_name':'Viewer'},teacher_has_permission=lambda teacher,permission:can_add if permission=='add_own_schedule' else True,
         hstudio_teacher_dark_shell=lambda teacher,unread,content,**kw:content,
         get_unread_message_count=lambda *a:0,get_missing_homework_count=lambda *a:0,
         request=SimpleNamespace(values={'selected_date':'2026-12-09','start_time':'15:45','duration':'45','location_id':location}),
@@ -65,6 +67,24 @@ class RoomAvailabilityTests(unittest.TestCase):
         html=render_availability([(1,'15:45',45,'scheduled',1,'',1,'SECRET OTHER TEACHER')],[(1,'SECRET CO TEACHER')],teacher_view=True)
         self.assertNotIn('SECRET',html)
         self.assertIn('Booked',html)
+
+    def test_teacher_quick_add_prefills_only_available_rooms(self):
+        html=render_availability([(1,'15:45',45,'scheduled',1,'',1,'SECRET')],teacher_view=True)
+        self.assertIn('date=2026-12-09&amp;time=15%3A45&amp;duration=45&amp;room_id=2',html)
+        self.assertNotIn('room_id=1"',html)
+        self.assertEqual(html.count('>＋加课</a>'),1)
+        self.assertNotIn('In use by:',html)
+        self.assertIn('ra-mobile-toggle',html)
+        self.assertIn('.teacher-mode .ra-timeline-wrap',html)
+    def test_quick_add_requires_permission_and_is_teacher_only(self):
+        self.assertNotIn('>＋加课</a>',render_availability([],teacher_view=True,can_add=False))
+        self.assertNotIn('>＋加课</a>',render_availability([]))
+    def test_pending_and_approved_events_mark_room_occupied(self):
+        html=render_availability([],teacher_view=True,events=[(1,'2026-12-09','15:30','16:30','951D Edgewater FC · Room 1/ Rehearsal Room','approved')])
+        self.assertNotIn('room_id=2"',html)
+        self.assertIn('room_id=1"',html)
+        html=render_availability([],teacher_view=True,events=[(1,'2026-12-09','15:30','16:30','951D Edgewater FC','rejected')])
+        self.assertEqual(html.count('>＋加课</a>'),2)
 
     def test_location_filter_excludes_other_teachers(self):
         html=render_availability([(1,'15:45',45,'scheduled',2,'',2,'Other Campus Teacher')],location='1')
