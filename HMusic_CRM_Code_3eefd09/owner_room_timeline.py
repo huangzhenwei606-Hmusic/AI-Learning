@@ -75,6 +75,19 @@ def register_owner_room_timeline(app,api):
             # Names are loaded only behind the owner authorization guard.
             c.execute('SELECT id,teacher FROM schedule WHERE lesson_date=?',(day.isoformat(),))
             lesson_teachers={r[0]:[r[1]] if r[1] else [] for r in c.fetchall()}
+            c.execute('SELECT id,student_name,course_type_name,is_group,group_student_names,group_name FROM schedule WHERE lesson_date=?',(day.isoformat(),))
+            lesson_details={}
+            for sid,student,course,is_group,legacy,group_name in c.fetchall():
+                grouped=bool(is_group)
+                students=[n.strip() for n in (legacy or '').split(',') if n.strip()] if grouped else ([student] if student else [])
+                lesson_details[sid]={'students':list(dict.fromkeys(students)),'course':course or '', 'is_group':grouped,'group_name':group_name or ''}
+            if api['sqlite_table_exists'](c,'group_schedule_students'):
+                c.execute('SELECT r.schedule_id,r.student_name FROM group_schedule_students r JOIN schedule s ON s.id=r.schedule_id WHERE s.lesson_date=? ORDER BY r.id',(day.isoformat(),))
+                rosters={}
+                for sid,student in c.fetchall():
+                    if student and student not in rosters.setdefault(sid,[]): rosters[sid].append(student)
+                for sid,students in rosters.items():
+                    if sid in lesson_details: lesson_details[sid]['students']=students
             if api['sqlite_table_exists'](c,'group_session_teachers'):
                 c.execute('SELECT t.schedule_id,t.teacher_name FROM group_session_teachers t JOIN schedule s ON s.id=t.schedule_id WHERE s.lesson_date=?',(day.isoformat(),))
                 for sid,name in c.fetchall():
@@ -92,7 +105,7 @@ def register_owner_room_timeline(app,api):
                         if key not in seen:
                             names=lesson_teachers.get(item['id'],[]) if item['kind']=='lesson' else []
                             reservation=reservations.get(item['id'],{}) if item['kind']=='room_booking' else {}
-                            actual.append(dict(item,room_id=room['id'],teacher=', '.join(names) if names else reservation.get('teacher',''),title=reservation.get('title','')))
+                            actual.append(dict(item,room_id=room['id'],teacher=', '.join(names) if names else reservation.get('teacher',''),title=reservation.get('title',''),**(lesson_details.get(item['id'],{}) if item['kind']=='lesson' else {})))
                             seen.add(key)
             return jsonify(rooms=available,allocations=allocations,actual=actual,weekday=day.weekday())
         finally: conn.close()

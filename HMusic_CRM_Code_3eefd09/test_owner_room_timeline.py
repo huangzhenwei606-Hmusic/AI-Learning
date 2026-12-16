@@ -15,6 +15,7 @@ class TimelineTests(unittest.TestCase):
         for lid,name,count in [(1,'1101 Marlin FC',3),(2,'951D Edgewater FC',3),(3,'951M Edgewater FC',4)]:
             c.execute('INSERT INTO studio_locations VALUES(?,?,1)',(lid,name))
             for i in range(1,count+1):c.execute('INSERT INTO studio_rooms(location_id,room_name,active) VALUES(?,?,1)',(lid,f'Room {i}/ Piano'))
+        c.executescript('ALTER TABLE schedule ADD COLUMN student_name;ALTER TABLE schedule ADD COLUMN course_type_name;ALTER TABLE schedule ADD COLUMN is_group;ALTER TABLE schedule ADD COLUMN group_student_names;ALTER TABLE schedule ADD COLUMN group_name;')
         c.commit();c.close()
         self.app=Flask(__name__);self.app.secret_key='test'
         register_owner_room_timeline(self.app,{'sqlite3':SimpleNamespace(connect=lambda _:sqlite3.connect(self.db)),'require_owner':lambda:session.get('owner'),'using_postgres':lambda:False,'ensure_location_room_schema':lambda:None,'sqlite_table_exists':lambda c,t:bool(c.execute('SELECT name FROM sqlite_master WHERE name=?',(t,)).fetchone())})
@@ -43,7 +44,7 @@ class TimelineTests(unittest.TestCase):
         self.assertIn(b"</head>",self.client.get("/owner/room_timeline").data)
 
     def test_actual_lessons_unchanged(self):
-        self.get();c=sqlite3.connect(self.db);c.execute("INSERT INTO schedule VALUES(1,'2026-12-14','16:00',30,'scheduled',1,1,'Room 1/ Piano','1101 Marlin FC','Owner visible teacher')");c.commit();c.close()
+        self.get();c=sqlite3.connect(self.db);c.execute("INSERT INTO schedule(id,lesson_date,lesson_time,duration,status,room_id,location_id,classroom,location,teacher) VALUES(1,'2026-12-14','16:00',30,'scheduled',1,1,'Room 1/ Piano','1101 Marlin FC','Owner visible teacher')");c.commit();c.close()
         self.assertEqual(len(self.get()['actual']),1)
         self.assertEqual(self.get()['actual'][0]['teacher'],'Owner visible teacher')
         a=self.get()['allocations'][0];a.update(start_time='16:00',end_time='17:00');self.client.post('/api/owner/room_timeline',json=a)
@@ -51,7 +52,7 @@ class TimelineTests(unittest.TestCase):
 
     def test_owner_names_include_group_teachers_and_event_host(self):
         self.get();c=sqlite3.connect(self.db)
-        c.executescript("""INSERT INTO schedule VALUES(3,'2026-12-14','17:00',30,'scheduled',1,1,'Room 1/ Piano','1101 Marlin FC','Teacher A');
+        c.executescript("""INSERT INTO schedule(id,lesson_date,lesson_time,duration,status,room_id,location_id,classroom,location,teacher) VALUES(3,'2026-12-14','17:00',30,'scheduled',1,1,'Room 1/ Piano','1101 Marlin FC','Teacher A');
         CREATE TABLE group_session_teachers(schedule_id,teacher_name);
         INSERT INTO group_session_teachers VALUES(3,'Teacher B');
         CREATE TABLE event_room_bookings(id,booking_date,start_time,end_time,location_name,status,title,teacher_name);
@@ -62,5 +63,23 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual((event['teacher'],event['title']),('Host C','Recital'))
         with self.client.session_transaction() as s:s.clear();s['teacher_name']='Teacher A'
         self.assertEqual(self.client.get('/api/owner/room_timeline').status_code,403)
+
+    def test_owner_student_details_private_group_and_legacy(self):
+        self.get();c=sqlite3.connect(self.db)
+        c.executescript("""INSERT INTO schedule(id,lesson_date,lesson_time,duration,status,room_id,location_id,classroom,location,teacher,student_name,course_type_name,is_group,group_student_names,group_name)
+        VALUES(21,'2026-12-14','16:00',30,'scheduled',1,1,'Room 1/ Piano','1101 Marlin FC','Teacher A','Private student','Violin 30',0,NULL,NULL),
+        (22,'2026-12-14','17:00',45,'scheduled',1,1,'Room 1/ Piano','1101 Marlin FC','Teacher B','Class label','Group Piano',1,'Old roster','Circle Piano'),
+        (23,'2026-12-14','18:00',45,'scheduled',1,1,'Room 1/ Piano','1101 Marlin FC','Teacher C','Class label','Choir',1,'Legacy A, Legacy B','Choir');
+        CREATE TABLE group_schedule_students(id,schedule_id,student_name);
+        INSERT INTO group_schedule_students VALUES(1,22,'Group student A'),(2,22,'Group student B');""");c.commit();c.close()
+        items={x['id']:x for x in self.get()['actual']}
+        self.assertEqual(items[21]['students'],['Private student'])
+        self.assertEqual(items[21]['course'],'Violin 30')
+        self.assertEqual(items[22]['students'],['Group student A','Group student B'])
+        self.assertEqual(items[23]['students'],['Legacy A','Legacy B'])
+        with self.client.session_transaction() as s:s.clear();s['teacher_name']='Teacher A'
+        denied=self.client.get('/api/owner/room_timeline?date=2026-12-14')
+        self.assertEqual(denied.status_code,403)
+        self.assertNotIn(b'Private student',denied.data)
 
 if __name__=='__main__':unittest.main()
