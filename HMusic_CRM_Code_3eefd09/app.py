@@ -12908,7 +12908,7 @@ def room_availability():
         quick_add = ""
         if can_add_room_lesson and status == "available":
             href = '/teacher_room_lesson?' + urlencode({'date': selected_date, 'time': time_text_from_minutes(selected_start_minutes), 'duration': selected_duration, 'room_id': room[0]})
-            quick_add = f'<a class="ra-btn primary ra-quick-add" href="{escape(href, quote=True)}">＋加课</a>'
+            quick_add = f'<a class="ra-btn primary ra-quick-add" href="{escape(href, quote=True)}">+ Add Lesson</a>'
         selected_rows += f"""
         <div class="ra-fit-row">
             <div class="ra-fit-room">{room_identity_html(room)}</div>
@@ -12929,7 +12929,7 @@ def room_availability():
         f"/add_schedule?{urlencode({'start_date': selected_date, 'return_to': '/room_availability'})}"
     )
     shell_class = " teacher-mode" if is_teacher else ""
-    mobile_toggle = """<button class="ra-btn ra-mobile-toggle" type="button" aria-expanded="false" onclick="const p=this.closest('.room-avail');const open=p.classList.toggle('ra-show-timeline');this.setAttribute('aria-expanded',open);this.textContent=open?'Hide full-day timeline':'View full-day timeline'">View full-day timeline</button>""" if is_teacher else ''
+    mobile_toggle = """<button class="ra-btn ra-mobile-toggle" type="button" aria-expanded="true" aria-controls="room-day" onclick="const list=this.closest('.room-avail').classList.toggle('ra-list-only');this.setAttribute('aria-expanded',!list);this.textContent=list?'Show timeline':'Room list only'">Room list only</button>""" if is_teacher else ''
     availability_description = 'Choose a time, then add a lesson directly from an available room. Other bookings show status only.' if is_teacher else 'Room availability by location, with teachers shown on occupied time slots.'
     page_html = f"""
     <style>
@@ -12984,15 +12984,22 @@ def room_availability():
         @media(max-width:700px){{
             .teacher-mode .room-avail-layout{{display:flex;flex-direction:column;min-height:0}}
             .teacher-mode .ra-side{{order:0;padding:8px;background:#f7f9fc}}
-            .teacher-mode .ra-timeline-wrap{{order:1;display:none;max-height:65vh}}
-            .teacher-mode.ra-show-timeline .ra-timeline-wrap{{display:block}}
+            .teacher-mode .ra-timeline-wrap{{order:-1;display:block;max-height:70vh}}
+            .teacher-mode.ra-list-only .ra-timeline-wrap{{display:none}}
+            .teacher-mode .ra-timeline{{min-width:{46 + room_count * 112}px;grid-template-columns:46px repeat({room_count},minmax(112px,1fr))}}
+            .teacher-mode .ra-time-head,.teacher-mode .ra-room-head{{padding:5px;min-height:56px}}
+            .teacher-mode .ra-time-col{{z-index:3}}
+            .teacher-mode .ra-time-mark{{height:60px;padding-right:3px;box-sizing:border-box}}
+            .teacher-mode .ra-room-col{{height:720px;background-size:100% 60px,100% 60px;background-position:0 0,0 30px}}
+            .teacher-mode .ra-block{{left:2px;right:2px;padding:0 3px;box-sizing:border-box}}
+            .teacher-mode .room-avail-actions .ra-btn{{display:inline-flex;align-items:center;padding:0 7px;min-height:36px}}
             .teacher-mode .ra-mobile-toggle{{display:inline-flex;align-items:center;min-height:36px}}
             .teacher-mode .room-avail-top{{padding:10px;gap:8px}}
             .teacher-mode .room-avail-title h1{{font-size:18px}}
             .teacher-mode .room-avail-title p{{font-size:12px}}
             .teacher-mode .room-avail-toolbar{{padding:10px;display:block}}
-            .teacher-mode .room-avail-filters{{display:grid;grid-template-columns:1fr 1fr;gap:7px}}
-            .teacher-mode .room-avail-filters input,.teacher-mode .room-avail-filters select{{width:100%;min-width:0;height:38px;font-size:16px;padding:4px 6px}}
+            .teacher-mode .room-avail-filters{{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}}
+            .teacher-mode .room-avail-filters input,.teacher-mode .room-avail-filters select{{box-sizing:border-box;width:100%;max-width:100%;min-width:0;height:38px;font-size:16px;padding:4px 6px}}
             .teacher-mode .ra-legend{{margin-top:8px;gap:5px}}
             .teacher-mode .ra-legend span{{font-size:10px;height:24px}}
             .teacher-mode .ra-fit-row{{padding:10px;gap:5px 8px}}
@@ -13037,7 +13044,7 @@ def room_availability():
                 </div>
             </form>
             <div class="room-avail-layout">
-                <div class="ra-timeline-wrap">
+                <div class="ra-timeline-wrap" id="room-day">
                     <div class="ra-timeline">
                         <div class="ra-time-head"></div>
                         {room_headers}

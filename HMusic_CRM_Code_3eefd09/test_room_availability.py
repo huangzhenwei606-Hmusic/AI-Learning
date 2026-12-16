@@ -72,19 +72,22 @@ class RoomAvailabilityTests(unittest.TestCase):
         html=render_availability([(1,'15:45',45,'scheduled',1,'',1,'SECRET')],teacher_view=True)
         self.assertIn('date=2026-12-09&amp;time=15%3A45&amp;duration=45&amp;room_id=2',html)
         self.assertNotIn('room_id=1"',html)
-        self.assertEqual(html.count('>＋加课</a>'),1)
+        self.assertEqual(html.count('>+ Add Lesson</a>'),1)
         self.assertNotIn('In use by:',html)
-        self.assertIn('ra-mobile-toggle',html)
+        self.assertIn('aria-expanded="true" aria-controls="room-day"',html)
+        self.assertIn('order:-1;display:block',html)
+        self.assertIn('Room list only</button>',html)
+        self.assertNotIn('＋加课',html)
         self.assertIn('.teacher-mode .ra-timeline-wrap',html)
     def test_quick_add_requires_permission_and_is_teacher_only(self):
-        self.assertNotIn('>＋加课</a>',render_availability([],teacher_view=True,can_add=False))
-        self.assertNotIn('>＋加课</a>',render_availability([]))
+        self.assertNotIn('>+ Add Lesson</a>',render_availability([],teacher_view=True,can_add=False))
+        self.assertNotIn('>+ Add Lesson</a>',render_availability([]))
     def test_pending_and_approved_events_mark_room_occupied(self):
         html=render_availability([],teacher_view=True,events=[(1,'2026-12-09','15:30','16:30','951D Edgewater FC · Room 1/ Rehearsal Room','approved')])
         self.assertNotIn('room_id=2"',html)
         self.assertIn('room_id=1"',html)
         html=render_availability([],teacher_view=True,events=[(1,'2026-12-09','15:30','16:30','951D Edgewater FC','rejected')])
-        self.assertEqual(html.count('>＋加课</a>'),2)
+        self.assertEqual(html.count('>+ Add Lesson</a>'),2)
 
     def test_location_filter_excludes_other_teachers(self):
         html=render_availability([(1,'15:45',45,'scheduled',2,'',2,'Other Campus Teacher')],location='1')
