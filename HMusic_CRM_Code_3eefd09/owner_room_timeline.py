@@ -5,6 +5,7 @@ from pathlib import Path
 from datetime import date, datetime
 from flask import abort, request, render_template, jsonify
 from teacher_room_booking import rooms, occupancy, minute
+from owner_room_moves import register_owner_room_moves,revision,LESSON_FIELDS,EVENT_FIELDS
 
 
 def initialize(c):
@@ -46,6 +47,7 @@ def validate(values, available):
 
 
 def register_owner_room_timeline(app,api):
+    register_owner_room_moves(app,api)
     def connect(): return api['sqlite3'].connect('hmusic.db')
     def authorized():
         if not api['require_owner'](): abort(403)
@@ -96,6 +98,11 @@ def register_owner_room_timeline(app,api):
             if api['sqlite_table_exists'](c,'event_room_bookings'):
                 c.execute('SELECT id,teacher_name,title FROM event_room_bookings WHERE booking_date=?',(day.isoformat(),))
                 reservations={r[0]:{'teacher':r[1] or '', 'title':r[2] or ''} for r in c.fetchall()}
+            c.execute('SELECT '+LESSON_FIELDS+' FROM schedule WHERE lesson_date=?',(day.isoformat(),))
+            revisions={('lesson',r[0]):revision(r) for r in c.fetchall()}
+            if api['sqlite_table_exists'](c,'event_room_bookings'):
+                c.execute('SELECT '+EVENT_FIELDS+' FROM event_room_bookings WHERE booking_date=?',(day.isoformat(),))
+                revisions.update({('room_booking',r[0]):revision(r) for r in c.fetchall()})
             actual=[]
             for room in available:
                 seen=set()
@@ -105,7 +112,7 @@ def register_owner_room_timeline(app,api):
                         if key not in seen:
                             names=lesson_teachers.get(item['id'],[]) if item['kind']=='lesson' else []
                             reservation=reservations.get(item['id'],{}) if item['kind']=='room_booking' else {}
-                            actual.append(dict(item,room_id=room['id'],teacher=', '.join(names) if names else reservation.get('teacher',''),title=reservation.get('title',''),**(lesson_details.get(item['id'],{}) if item['kind']=='lesson' else {})))
+                            actual.append(dict(item,revision=revisions.get(key,''),room_id=room['id'],teacher=', '.join(names) if names else reservation.get('teacher',''),title=reservation.get('title',''),**(lesson_details.get(item['id'],{}) if item['kind']=='lesson' else {})))
                             seen.add(key)
             return jsonify(rooms=available,allocations=allocations,actual=actual,weekday=day.weekday())
         finally: conn.close()
