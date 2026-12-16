@@ -2,7 +2,7 @@
 let roomDrag=null,roomMove=null,roomMoveSuppressClick=false,roomDragCancel=null;
 async function roomMoveRequest(values){const r=await fetch('/api/owner/room_move',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':window.HMUSIC_CSRF_TOKEN||document.querySelector('meta[name="csrf-token"]')?.content||''},body:JSON.stringify(values)});const v=await r.json();if(!r.ok)throw Error(v.error||'Unable to move this record.');return v;}
 function roomDropTarget(x,y){return document.elementFromPoint(x,y)?.closest('[data-room-drop]')}
-function roomDropTime(target,item,offset,y){if(target.dataset.header==='1')return minutes(item.start);const first=Number(target.dataset.first),scale=Number(target.dataset.scale);return minutes(item.start)+Math.round((first+(y-target.getBoundingClientRect().top-offset)/scale-minutes(item.start))/5)*5}
+function roomDropTime(target,item){return minutes(item.start)}
 function enableRoomDrag(button,item,lane,first,scale){
  button.draggable=false;button.style.cursor='grab';button.style.touchAction='none';button.style.userSelect='none';let press=null;
  const reset=()=>{if(!press)return;window.removeEventListener('pointermove',move,true);window.removeEventListener('pointerup',finish,true);window.removeEventListener('pointercancel',reset,true);window.removeEventListener('blur',reset);document.removeEventListener('keydown',escape);document.removeEventListener('visibilitychange',visibility);roomDragCancel=null;button.classList.remove('dragging');document.querySelectorAll('.drop-room').forEach(e=>e.classList.remove('drop-room'));document.getElementById('room-drag-label')?.remove();roomDrag=null;press=null;setTimeout(()=>roomMoveSuppressClick=false,150)};

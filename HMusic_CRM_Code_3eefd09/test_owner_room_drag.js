@@ -5,4 +5,10 @@ function fixture(){let label=null,calls=[];const win=new Target(),doc=new Target
 {let f=fixture();f.begin();f.win.emit('pointerup',{clientX:30});f.clear();assert.equal(f.calls.length,1);assert.equal(f.calls[0][1],2);assert.equal(f.calls[0][2],'15:00');f.win.emit('pointerup');assert.equal(f.calls.length,1)}
 // Every interruption clears highlights/listeners, without opening/saving a move.
 for(const type of ['blur','pointercancel','lostpointercapture','Escape','hidden','released']){let f=fixture();f.begin();if(type==='lostpointercapture')f.button.emit(type);else if(type==='Escape')f.doc.emit('keydown',{key:'Escape'});else if(type==='hidden'){f.doc.hidden=true;f.doc.emit('visibilitychange')}else if(type==='released')f.win.emit('pointermove',{buttons:0});else f.win.emit(type);f.clear();assert.equal(f.calls.length,0);f.doc.hidden=false;f.begin();f.win.emit('pointerup',{clientX:30});assert.equal(f.calls.length,1);f.clear()}
-console.log('Passed drag release, interruption cleanup, and retry regression checks.');
+
+
+// Vertical pointer drift, headers, zoom/density and non-five-minute starts never change time.
+for(const y of [-100,105,250,1000]){let f=fixture();f.begin();f.win.emit('pointerup',{clientX:30,clientY:y});assert.equal(f.calls[0][2],'15:00');f.clear()}
+
+{const ctx=vm.createContext({document:new Target(),minutes:s=>Number(s.slice(0,2))*60+Number(s.slice(3))});vm.runInContext(fs.readFileSync(__dirname+'/static/owner_room_timeline_moves.js','utf8'),ctx);for(const start of ['08:20','11:15','16:46'])for(const header of ['0','1'])assert.equal(ctx.roomDropTime({dataset:{header,scale:'0.4'}},{start},15,900),ctx.minutes(start));}
+console.log('Passed drag cleanup, retry, vertical drift and exact original time checks.');
