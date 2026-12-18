@@ -30038,6 +30038,90 @@ def schedule_has_conflict(teacher, classroom, lesson_date, lesson_time, exclude_
 
 
 
+@app.route("/owner/teacher_time_off/<int:request_id>", methods=["GET", "POST"])
+def owner_teacher_time_off(request_id):
+    if not require_owner():
+        return redirect("/owner_login")
+    ensure_teacher_time_off_schema()
+    conn = sqlite3.connect("hmusic.db")
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT teacher_name, start_date, end_date, start_time, end_time, all_day, reason FROM teacher_time_off_requests WHERE id = ?", (request_id,))
+        time_off = cursor.fetchone()
+        if not time_off:
+            return "Time off request not found", 404
+        teacher, first, last, start, end, all_day, reason = time_off
+        cursor.execute("""SELECT id, student_name, lesson_date, lesson_time, COALESCE(duration, 30), COALESCE(status, 'scheduled')
+            FROM schedule WHERE teacher = ? AND lesson_date >= ? AND lesson_date <= ?
+            ORDER BY lesson_date, lesson_time, id""", (teacher, first, last))
+        lessons = cursor.fetchall()
+    finally:
+        conn.close()
+
+    def minutes(value):
+        hour, minute = str(value)[:5].split(":")
+        return int(hour) * 60 + int(minute)
+
+    if not all_day:
+        try:
+            lower, upper = minutes(start), minutes(end)
+            if lower >= upper:
+                raise ValueError()
+            lessons = [row for row in lessons if minutes(row[3]) < upper and minutes(row[3]) + int(row[4]) > lower]
+        except (ValueError, TypeError):
+            return "Invalid time off hours. Please correct the request before cancelling lessons.", 400
+    # Never overwrite attendance or an existing cancellation while processing leave.
+    eligible = {row[0] for row in lessons if row[5] in ('scheduled', '')}
+    message = ""
+    if request.method == "POST":
+        try:
+            selected = set(int(value) for value in request.form.getlist("schedule_ids"))
+        except (ValueError, TypeError):
+            return "Invalid lesson selection", 400
+        if not selected or not selected.issubset(eligible):
+            return "Select scheduled lessons belonging to this teacher and time off period. Refresh to see current statuses.", 400
+        updated, errors = 0, []
+        for schedule_id in sorted(selected):
+            result = apply_lesson_status(schedule_id, "teacher_cancelled", actor="owner", reason=f"Teacher time off #{request_id}: {reason or ''}")
+            if result.get("ok"):
+                updated += 1
+                if request.form.get("notify_parent") == "1":
+                    try:
+                        hmusic_queue_teacher_cancel_parent_notice(schedule_id)
+                    except Exception:
+                        errors.append(f"Lesson {schedule_id}: cancelled, but parent notice could not be queued.")
+            else:
+                errors.append(f"Lesson {schedule_id}: {result.get('error', 'Unable to cancel')}")
+        if not errors:
+            return redirect(f"/owner/teacher_time_off/{request_id}?cancelled={updated}")
+        message = f"Cancelled {updated} lesson(s). " + " ".join(errors)
+        # Reload persisted statuses after partial success, without repeating the POST.
+        return redirect(f"/owner/teacher_time_off/{request_id}?result=" + quote(message))
+    message = message or request.args.get("result", "")
+    if request.args.get("cancelled", "").isdigit():
+        message = f"Cancelled {request.args['cancelled']} lesson(s)."
+    rows = ""
+    for sid, student, day, clock, duration, status in lessons:
+        checkbox = f'<input type="checkbox" name="schedule_ids" value="{sid}">' if sid in eligible else ""
+        rows += f"<tr><td>{checkbox}</td><td>{escape(str(day))}</td><td>{escape(str(clock))}</td><td>{escape(str(student or ''))}</td><td>{escape(str(duration))} min</td><td>{escape(str(status))}</td></tr>"
+    if not rows:
+        rows = '<tr><td colspan="6">No lessons in this time off period.</td></tr>'
+    hours = "Full day" if all_day else f"{start}–{end} each day"
+    return f'''<!doctype html><html><head><title>Teacher time off · H-Music</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1"><style>
+    body{{font-family:Arial,sans-serif;background:#f7f7fb;padding:24px;color:#18202f}}main{{max-width:1100px;margin:auto;background:white;padding:24px;border-radius:12px}}
+    table{{width:100%;border-collapse:collapse;margin:20px 0}}td,th{{padding:12px;text-align:left;border-bottom:1px solid #ddd}}button{{background:#4f46e5;color:white;border:0;padding:12px;border-radius:8px;cursor:pointer}}.notice{{padding:12px;background:#eef2ff}}label{{display:block;margin:14px 0}}</style></head><body><main>
+    <a href="/notifications">Notifications</a> · <a href="/calendar">Calendar</a>
+    <h1>Teacher time off: {escape(str(teacher))}</h1><p>{escape(str(first))} through {escape(str(last))} · {escape(hours)}</p>
+    <p>{escape(str(reason or ''))}</p><p class="notice">{escape(message)}</p>
+    <p>Select the scheduled lessons to cancel. Existing attendance and cancelled lessons cannot be changed here.</p>
+    <form method="POST" onsubmit="return confirm('Cancel the selected lessons as Teacher Cancel?')">
+    <label><input type="checkbox" onchange="document.querySelectorAll('[name=schedule_ids]').forEach(x=>x.checked=this.checked)"> Select all scheduled lessons</label>
+    <table><thead><tr><th>Select</th><th>Date</th><th>Time</th><th>Student / group</th><th>Duration</th><th>Status</th></tr></thead><tbody>{rows}</tbody></table>
+    <label><input type="checkbox" name="notify_parent" value="1"> Send cancellation notices to parents</label>
+    <button type="submit" {'disabled' if not eligible else ''}>Cancel selected lessons</button></form></main></body></html>'''
+
+
 @app.route("/teacher_time_off_request", methods=["POST"])
 def teacher_time_off_request():
     if not require_teacher():
@@ -30069,7 +30153,7 @@ def teacher_time_off_request():
     body = f"{teacher_name} requested time off from {start_date} to {end_date} ({time_label})."
     if reason:
         body += f" Reason: {reason}"
-    create_notification("owner", "owner", "Teacher time off request", body, "/teacher_dashboard", related_type="teacher_time_off", related_id=request_id)
+    create_notification("owner", "owner", "Teacher time off request", body, f"/owner/teacher_time_off/{request_id}", related_type="teacher_time_off", related_id=request_id)
     return redirect("/teacher_dashboard?view=time_off&sent=1")
 
 
@@ -30282,7 +30366,7 @@ def notifications():
     cursor = conn.cursor()
 
     cursor.execute("""
-    SELECT id, title, body, link_url, read_at, created_at
+    SELECT id, title, body, link_url, read_at, created_at, related_type, related_id
     FROM notifications
     WHERE user_role = 'owner'
     ORDER BY id DESC
@@ -30294,10 +30378,11 @@ def notifications():
     rows = ""
     for n in rows_data:
         read_status = "Unread" if not n[4] else "Read"
+        link = f"/owner/teacher_time_off/{int(n[7])}" if n[6] == "teacher_time_off" and n[7] else n[3]
         rows += f"""
         <tr>
             <td>{n[5]}</td>
-            <td><a href="{n[3]}">{n[1]}</a></td>
+            <td><a href="{escape(str(link or ''), quote=True)}">{n[1]}</a></td>
             <td>{n[2]}</td>
             <td>{read_status}</td>
         </tr>
@@ -50425,7 +50510,7 @@ def api_teacher_time_off():
     conn.commit()
     conn.close()
     time_label = "full day" if all_day else f"{start_time or '?'}-{end_time or '?'}"
-    create_notification("owner", "owner", "Teacher time off request", f"{teacher_name} requested time off from {start_date} to {end_date} ({time_label}).", "/teacher_dashboard", related_type="teacher_time_off", related_id=request_id)
+    create_notification("owner", "owner", "Teacher time off request", f"{teacher_name} requested time off from {start_date} to {end_date} ({time_label}).", f"/owner/teacher_time_off/{request_id}", related_type="teacher_time_off", related_id=request_id)
     return {"ok": True, "request_id": request_id}
 
 
