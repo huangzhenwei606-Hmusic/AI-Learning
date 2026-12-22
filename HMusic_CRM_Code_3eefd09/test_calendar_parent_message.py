@@ -59,3 +59,22 @@ class ParentComposerTests(unittest.TestCase):
         self.api['create_notification']=fail
         self.assertIn('do not resend',self.send().json['message']);self.send()
         self.assertEqual(len([c for c in self.calls if c[0]=='message']),1)
+
+    def test_manual_sms_without_parent(self):
+        with closing(self.api['sqlite3'].connect('')) as c:
+            c.execute('DELETE FROM parent_students')
+            c.commit()
+        self.api.update(sms_config_status=lambda:(True,[]),
+            hmusic_normalize_sms_phone=lambda raw:'+16505550123',
+            send_sms_delivery=lambda *args:self.calls.append(args) or (True,'queued'))
+        url='/api/calendar-parent-message/1'
+        payload=dict(manual_phone='(650) 555-0123',channels=['sms'],body='Hello',token='b'*32)
+        self.assertEqual(self.client.get(url).json['parents'],[])
+        for invalid in [dict(manual_phone='123'),dict(parent_id=1),dict(channels=['email']),dict(body='x'*1451)]:
+            self.assertEqual(self.client.post(url,json=payload|invalid).status_code,400)
+        result=self.client.post(url,json=payload)
+        self.assertTrue(result.json['ok'])
+        self.assertNotIn('thread_url',result.json)
+        self.assertEqual(self.client.post(url,json=payload).status_code,409)
+        self.assertEqual(self.calls,[('+16505550123','Lesson message','Hello','')])
+        self.assertEqual(self.client.get(url).json['parents'],[])
