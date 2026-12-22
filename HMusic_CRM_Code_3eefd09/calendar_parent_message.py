@@ -60,10 +60,24 @@ def register_calendar_parent_message(app, api):
             return jsonify(ok=False, error='Enter a message (up to 10,000 characters).'), 400
         if not isinstance(channels, list) or any(c not in ('email', 'sms') for c in channels):
             return jsonify(ok=False, error='Choose Email and/or Mobile SMS.'), 400
-        recipient = next((p for p in parents if str(p['id']) == str(payload.get('parent_id')) and p['student'] == payload.get('student')), None)
-        if not recipient:
-            return jsonify(ok=False, error='This parent is no longer linked to this student. Reopen the composer.'), 409
-        api['validate_message_channels'](api, 'parent', recipient['id'], channels)
+        manual = 'manual_phone' in payload
+        if manual:
+            if channels != ['sms'] or 'parent_id' in payload or 'student' in payload:
+                return jsonify(ok=False, error='Choose one SMS recipient only.'), 400
+            raw = str(payload['manual_phone']).strip()
+            if not re.fullmatch(r'(?:\+?1[ .-]*)?(?:\([0-9]{3}\)|[0-9]{3})[ .-]*[0-9]{3}[ .-]*[0-9]{4}', raw):
+                return jsonify(ok=False, error='Enter a 10-digit US mobile number, optionally with +1.'), 400
+            phone = api['hmusic_normalize_sms_phone'](raw)
+            if not phone or len(body) > 1450:
+                return jsonify(ok=False, error='Check the mobile number and limit the SMS to 1,450 characters.'), 400
+            if not api['sms_config_status']()[0]:
+                return jsonify(ok=False, error='SMS is not configured.'), 503
+            recipient = {'id': None}
+        else:
+            recipient = next((p for p in parents if str(p['id']) == str(payload.get('parent_id')) and p['student'] == payload.get('student')), None)
+            if not recipient:
+                return jsonify(ok=False, error='This parent is no longer linked to this student. Reopen the composer.'), 409
+            api['validate_message_channels'](api, 'parent', recipient['id'], channels)
         token = str(payload.get('token') or '')
         if not re.fullmatch(r'[a-f0-9-]{32,36}', token):
             return jsonify(ok=False, error='Reopen the composer before sending.'), 400
@@ -79,9 +93,17 @@ def register_calendar_parent_message(app, api):
         finally:
             conn.close()
         if not claimed:
-            if prior[:2] == (sid,recipient['id']) and prior[2]:
+            if not manual and prior[:2] == (sid,recipient['id']) and prior[2]:
                 return jsonify(ok=True, message='Already saved. Review delivery in the conversation.', thread_url=f'/message_thread/{prior[2]}')
-            return jsonify(ok=False, error='This send was already submitted. Check Messages before sending again.'), 409
+            return jsonify(ok=False, error='Already submitted. Check delivery records before sending again.'), 409
+        if manual:
+            try:
+                accepted, _ = api['send_sms_delivery'](phone, 'Lesson message', body, '')
+            except Exception:
+                accepted = False
+            if not accepted:
+                return jsonify(ok=False, error='SMS not confirmed. Check SMS delivery records before retrying.'), 502
+            return jsonify(ok=True, message=f'SMS submitted to the number ending in {phone[-4:]}.')
         subject = f"Message about {recipient['student']} · {lesson['date']}"
         tid = api['get_or_create_message_thread'](subject, student_name=recipient['student'], parent_id=recipient['id'], teacher_name=None, thread_type='owner_parent')
         mid = api['add_message'](tid, 'owner', 'Manager', 'parent', body)
@@ -105,6 +127,6 @@ def register_calendar_parent_message(app, api):
         if request.path.startswith('/api/calendar-parent-message/'):
             response.headers['Cache-Control'] = 'no-store'
         if request.endpoint == 'calendar' and response.status_code == 200 and response.mimetype == 'text/html' and api['require_owner']():
-            assets = '<link rel="stylesheet" href="/static/calendar_parent_message.css?v=3"><script defer src="/static/parent_message_templates.js?v=1"></script><script defer src="/static/calendar_parent_message.js?v=3"></script>'
+            assets = '<link rel="stylesheet" href="/static/calendar_parent_message.css?v=4"><script defer src="/static/parent_message_templates.js?v=1"></script><script defer src="/static/calendar_parent_message.js?v=4"></script>'
             response.set_data(response.get_data(as_text=True).replace('</head>', assets + '</head>', 1))
         return response
