@@ -47225,6 +47225,7 @@ def create_enrollment_invoice_route(enrollment_id):
         message_body = (request.form.get("message_body") or "").strip()
         if not message_body:
             return "Message is required", 400
+        message_body = invoice_message_amount(message_body, doc)
         message_body += "\n\nView / download Invoice (link valid for 7 days):\n" + hmusic_public_app_url(f"/invoice-share/{token}/invoice.pdf")
         check = sqlite3.connect("hmusic.db")
         try:

@@ -20,6 +20,19 @@ class InvoiceDeliveryTest(BillingDocumentsTest):
         with self.app.test_request_context(), self.connect() as c:
             return self.api['invoice_document_token'](c.cursor(), 240, 1)
 
+    def test_preview_amount_matches_pdf_total_and_keeps_custom_notes(self):
+        with self.connect() as conn:
+            conn.execute('DELETE FROM invoice_allocations WHERE invoice_id=240 AND parent_id=2')
+            conn.execute('UPDATE invoices SET amount=772.50 WHERE id=240')
+            conn.execute('UPDATE invoice_allocations SET amount=772.50 WHERE invoice_id=240 AND parent_id=1')
+        message = 'Hi Sylvia Lai,\nAmount due: $750.00\nPackage: 10 lessons from 12/26\ntracking: https://docs.google.com/example'
+        with self.app.test_request_context():
+            response = self.api['invoice_message_preview'](240, 1, message, 1)
+        self.assertIn('Amount due: $772.50', response)
+        self.assertNotIn('Amount due: $750.00', response)
+        self.assertIn('Package: 10 lessons from 12/26', response)
+        self.assertIn('https://docs.google.com/example', response)
+
     def test_guest_link_scope_and_receipt_settlement(self):
         token = self.token()
         with self.client.session_transaction() as s:

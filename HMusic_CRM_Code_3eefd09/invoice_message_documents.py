@@ -2,12 +2,24 @@
 import hashlib
 import json
 import re
+from decimal import Decimal, ROUND_HALF_UP
 from html import escape
 from flask import abort, session, has_request_context
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from billing_documents import invoice_document, build_pdf, pdf_response, save_document
 
 MAX_AGE = 7 * 24 * 60 * 60
+
+
+def invoice_message_amount(message, doc):
+    """Use the PDF's payer-scoped balance, retaining all other owner text."""
+    total = Decimal(str(doc['total']))
+    paid = total if doc.get('paid') else Decimal(str(doc.get('paid_amount') or 0))
+    balance = max(Decimal('0'), total - paid).quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
+    text = str(message or '')
+    pattern = r'(\bAmount\s+due\s*:\s*\$\s*)[0-9][0-9,]*(?:\.[0-9]{1,2})?(?![0-9]|\.[0-9])'
+    updated, count = re.subn(pattern, lambda match: match.group(1) + f'{balance:,.2f}', text, flags=re.IGNORECASE)
+    return updated if count else text.rstrip() + f'\n\nAmount due: ${balance:,.2f}'
 
 
 def install_invoice_message_documents(app, api):
@@ -78,6 +90,8 @@ def install_invoice_message_documents(app, api):
         conn = api['sqlite3'].connect('hmusic.db')
         try:
             token = token_for(conn.cursor(), iid, pid)
+            doc, _ = document(conn.cursor(), iid, pid, owner_preview=bool(api['require_owner']()))
+            message = invoice_message_amount(message, doc)
         finally:
             conn.close()
         base = api['hmusic_public_app_url'](f'/invoice-share/{token}/invoice.pdf')
@@ -97,3 +111,5 @@ def install_invoice_message_documents(app, api):
     api['invoice_document_load_token'] = load_token
     api['invoice_message_attachment'] = attachment
     api['invoice_message_preview'] = preview
+
+    api['invoice_message_amount'] = invoice_message_amount
