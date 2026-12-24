@@ -621,6 +621,7 @@ def register_director_portal(app, api):
                 JOIN notification_delivery_queue q ON q.id=e.queue_id
                 WHERE e.post_id=? AND q.status IN ('failed','unconfirmed') ORDER BY q.id LIMIT 30""",(post_id,)).fetchall() if any(state in ('review_required','failed') for state,count in email_states) else []
             states = conn.execute('SELECT push_state,COUNT(*) FROM school_deliveries WHERE post_id=? GROUP BY push_state',(post_id,)).fetchall()
+            app_sent = conn.execute("SELECT COUNT(DISTINCT user_key) FROM notifications WHERE related_type='school_post' AND related_id=? AND user_role='parent'",(post_id,)).fetchone()[0]
         controls = ''
         if can_edit and row[8] in ('draft','pending'):
             controls = f'<form method="POST" enctype="multipart/form-data"><label>Title<input name="title" value="{escape(row[2],quote=True)}" maxlength="200"></label><label>Message<textarea name="body" maxlength="20000">{escape(row[3])}</textarea></label>{upload_controls()}{recipients_html}<button name="action" value="save">Save changes &amp; preview again</button></form>'
@@ -631,9 +632,16 @@ def register_director_portal(app, api):
         elif can_edit and row[8] == 'published' and row[10]:
             controls = f'<form method="POST"><label>Title<input name="title" value="{escape(row[2],quote=True)}" maxlength="200"></label><label>Message<textarea name="body" maxlength="20000">{escape(row[3])}</textarea></label><button name="action" value="save">Save changes &amp; preview again</button></form>'
             controls += '<form method="POST"><button name="action" value="retry">Retry failed push queue requests</button></form>'
-        labels={'pending':'Waiting to send','sent':'Sent','unavailable':'No eligible email','review_required':'Owner review needed'}
-        email_status=escape(', '.join(f'{labels.get(state,state)}: {count}' for state,count in email_states))
-        email_summary=f'<p>Send via: {"Message + Email" if wants_email and wants_message else "Email (App history retained)" if wants_email else "Message (App only)"}</p><p>Email delivery: {email_status or "Not sent"}. Sent means accepted by the mail server. Missing or blocked email addresses are skipped. Waiting emails can be continued without resending completed items.</p>'
+        email_counts = dict(email_states)
+        email_labels = {'pending':'等待发送','unavailable':'无可用邮箱','review_required':'需要核查','failed':'发送失败'}
+        email_detail = '；'.join(f'{label}：{email_counts[state]} 个家庭' for state,label in email_labels.items() if email_counts.get(state))
+        email_summary = f'<section aria-label="发送状态"><h2>发送状态</h2><p><strong>邮件：已发送 {email_counts.get("sent",0)} 个家庭</strong>'
+        email_summary += ('（未选择邮件发送）' if not wants_email else '') + (f'；{email_detail}' if email_detail else '') + '</p>'
+        email_summary += f'<p><strong>App 消息：已发送 {app_sent} 个家庭</strong>' + ('（未选择 App 消息，仅保留历史记录）' if not wants_message else '') + '</p>'
+        push_labels = {'pending':'等待加入推送队列','queued':'已加入推送队列','sent':'已发送','failed':'推送失败','unavailable':'无可用推送设备'}
+        push_detail = '；'.join(f'{push_labels.get(state,"状态待核查")}：{count} 个家庭' for state,count in states if state != 'not_requested')
+        email_summary += '<p><strong>手机推送：</strong>' + ('未开启手机推送' if not row[10] else (push_detail or '尚未发送')) + '</p>'
+        email_summary += '<p class="muted">邮件已发送表示邮件服务器已接受，不代表家长已阅读。App 消息已发送表示已生成家长端通知，不代表已阅读。</p></section>'
         if email_errors:
             email_summary += '<details><summary>Email delivery errors (up to 30)</summary><ul>' + ''.join(
                 '<li>Family #' + str(pid) + ' · ' + escape(str(state)) + ' · ' + escape(str(detail or 'No provider detail recorded')) + '</li>'
@@ -642,9 +650,8 @@ def register_director_portal(app, api):
             email_summary += f'<p><a href="/owner/school-email-recovery/{post_id}">Review mailbox-verified email recovery</a></p>'
         if can_edit and row[8]=='published' and any(state=='pending' for state,count in email_states):
             controls+='<form method="POST"><button name="action" value="continue_email">Continue pending emails</button></form>'
-        status = escape(', '.join(f'{key}: {count}' for key,count in states))
-        return page('Preview school update', f'<p>Status: {escape(row[8])} · Push requested: {bool(row[10])}</p>'+email_summary+post_content(row)+
-            f'<section><h2>Recipients ({len(names)})</h2><details><summary>View recipient list &amp; reasons</summary>{recipient_details}</details><p>Each family receives a private copy. Disabled family accounts are skipped at publication.</p><p>{status}</p><p>Email delivery status updates after sending. Mail-server acceptance does not confirm inbox delivery.</p>{controls}</section>')
+        return page('Preview school update', f'<p>状态：{escape({"draft":"草稿","pending":"等待审核","publishing":"发送中","published":"已发布","discarded":"已丢弃"}.get(row[8],"待核查"))}</p>'+email_summary+post_content(row)+
+            f'<section><h2>Recipients ({len(names)})</h2><details><summary>View recipient list &amp; reasons</summary>{recipient_details}</details><p>Each family receives a private copy. Disabled family accounts are skipped at publication.</p>{controls}</section>')
 
     @app.get('/director/inbox')
     def school_inbox():

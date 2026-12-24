@@ -166,7 +166,7 @@ class DirectorPortalTest(unittest.TestCase):
         self.director()
         url=self.draft(delivery='email')
         self.assertEqual(self.push,[])
-        self.assertIn('Message + Email',self.client.get(url).get_data(as_text=True))
+        self.assertIn('邮件：已发送 0 个家庭',self.client.get(url).get_data(as_text=True))
         self.publish(url)
         self.assertEqual(len(self.email_sends),2)
         self.assertEqual(self.sql('SELECT COUNT(*) FROM messages'),[(2,)])
@@ -175,6 +175,44 @@ class DirectorPortalTest(unittest.TestCase):
         self.publish(url)
         self.assertEqual(len(self.email_sends),2)
         self.assertEqual(self.client.post(url,data={'action':'save','title':'Changed','body':'Changed','delivery':'message'}).status_code,409)
+
+    def test_delivery_summary_separates_email_app_and_disabled_push(self):
+        self.director()
+        url=self.draft(delivery='email')
+        self.publish(url)
+        html=self.client.get(url).get_data(as_text=True)
+        self.assertIn('邮件：已发送 2 个家庭',html)
+        self.assertIn('App 消息：已发送 2 个家庭',html)
+        self.assertIn('未开启手机推送',html)
+        self.assertNotIn('not_requested',html)
+        self.assertNotIn('Push requested:',html)
+        post_id=int(url.rsplit('/',1)[1])
+        self.sql("UPDATE school_email_outbox SET state='pending' WHERE post_id=? AND parent_id=2",(post_id,))
+        html=self.client.get(url).get_data(as_text=True)
+        self.assertIn('邮件：已发送 1 个家庭',html)
+        self.assertIn('等待发送：1 个家庭',html)
+        self.assertIn('App 消息：已发送 2 个家庭',html)
+
+    def test_email_history_is_not_counted_as_app_delivery(self):
+        self.director()
+        url=self.draft(audience='selected',parent_ids=['1'],channel_format='checkbox-v1',channels=['email'])
+        self.publish(url)
+        html=self.client.get(url).get_data(as_text=True)
+        self.assertIn('邮件：已发送 1 个家庭',html)
+        self.assertIn('App 消息：已发送 0 个家庭',html)
+        self.assertIn('仅保留历史记录',html)
+        self.assertIn('未开启手机推送',html)
+
+    def test_push_queue_is_not_reported_as_delivered(self):
+        self.director()
+        url=self.draft(push='1')
+        self.publish(url)
+        html=self.client.get(url).get_data(as_text=True)
+        self.assertIn('已加入推送队列：2 个家庭',html)
+        self.assertIn('邮件：已发送 0 个家庭',html)
+        self.assertIn('App 消息：已发送 2 个家庭',html)
+        self.assertNotIn('未开启手机推送',html)
+        self.assertNotIn('not_requested',html)
 
     def test_existing_event_draft_can_select_email(self):
         self.director()
