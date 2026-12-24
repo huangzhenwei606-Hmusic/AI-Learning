@@ -48,6 +48,10 @@ class OwnerDashboardTest(unittest.TestCase):
   from flask import render_template
   with app.app_context():html=render_template('owner_home.html',**self.data(),display_name='<script>alert(1)</script>')
   self.assertIn('$0.30',html);self.assertIn('&lt;script&gt;',html);self.assertNotIn('<script>alert(1)</script>',html)
+  self.assertIn('class="btn primary" href="/director/compose"',html)
+  self.assertLess(html.index('Needs attention'),html.index("Today's schedule"))
+  self.assertIn('2 pending requests',html)
+  self.assertIn('Unread messages',html)
   for route in ['/owner_reschedule_requests','/owner_sub_requests','/notification_queue','/teacher_rate_cards','/enrollments']:
    self.assertIn(route,html)
 

@@ -11,6 +11,13 @@ class WorkspaceTest(unittest.TestCase):
             r=Response(body or '<html><head></head><body><form method="post"><input name="csrf_token" value="safe"></form></body></html>',status=status,mimetype=mimetype)
             if attachment:r.headers['Content-Disposition']='attachment; filename=report.html'
             return apply_owner_workspace(r,request,owner).get_data(as_text=True)
+    def test_bulk_shortcut_opens_owner_composer(self):
+        html=self.render('/director/compose')
+        self.assertIn('href="/director/compose?_workspace=1"',html)
+        self.assertIn('Bulk message',html)
+        self.assertEqual(workspace_section('/director/compose'),'/director/compose')
+        self.assertEqual(workspace_section('/director/inbox'),'/director')
+        self.assertNotIn('Bulk message',self.render('/',owner=False))
     def test_direct_calendar_has_persistent_navigation_and_preserves_query(self):
         html=self.render('/calendar?month=2026-10&student=Joanna+Zhao')
         self.assertIn('name="hmusic-workspace"',html)

@@ -4,7 +4,7 @@ import json
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from flask import render_template
 
-NAV = [("/", "Overview"), ("/calendar", "Calendar"), ("/admissions", "Admissions & enrollment"), ("/students", "Students & families"), ("/invoices", "Billing"), ("/teachers", "Teachers"), ("/messages", "Messages"), ("/owner/room_timeline", "Events & rooms"), ("/director", "School office"), ("/owner/directors", "Director permissions"), ("/owner_settings", "Settings")]
+NAV = [("/", "Overview"), ("/calendar", "Calendar"), ("/admissions", "Admissions & enrollment"), ("/students", "Students & families"), ("/invoices", "Billing"), ("/teachers", "Teachers"), ("/messages", "Messages"), ("/director/compose", "Bulk message"), ("/owner/room_timeline", "Events & rooms"), ("/director", "School office"), ("/owner/directors", "Director permissions"), ("/owner_settings", "Settings")]
 
 
 # Public family journeys stay independent of the signed-in manager workspace.
@@ -13,6 +13,7 @@ ADMISSIONS = re.compile(r'^/(?:admissions|studio-enrollment|admissions-admin|web
 
 def workspace_section(path):
     if path == '/': return '/'
+    if path == '/director/compose': return path
     if path.startswith('/director'): return '/director'
     if path.startswith('/owner/directors'): return '/owner/directors'
     if ADMISSIONS.match(path): return '/admissions'
