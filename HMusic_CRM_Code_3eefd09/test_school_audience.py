@@ -74,3 +74,11 @@ class SchoolAudienceTest(unittest.TestCase):
   self.db.execute("INSERT INTO schedule VALUES(1,'Placeholder','2026-11-01','present','Teacher One','Group Class','Actual class','Stale child')")
   self.db.execute("INSERT INTO group_schedule_students VALUES(1,'Actual child','present')")
   self.assertEqual(select_ids(self.catalog(),dict(mode='course',courses=['Class: Actual class'],exclude=[])),[1])
+
+ def test_teacher_manual_additions_and_exclusions_survive_form(self):
+  self.child(1,'Teacher child');self.lesson(1,'Teacher child','2026-11-20','scheduled')
+  self.child(2,'Added child');self.child(3,'Excluded child');self.lesson(3,'Excluded child','2026-11-20','scheduled')
+  rule=rule_from_form(MultiDict([('audience','teacher'),('audience_teachers','Teacher One'),('include_ids','2'),('include_ids','2'),('include_ids','3'),('include_ids','999'),('exclude_ids','3')]))
+  self.assertEqual(select_ids(self.catalog(),rule),[1,2])
+  rule['mode']='selected';rule['selected']=[1]
+  self.assertEqual(select_ids(self.catalog(),rule),[1])

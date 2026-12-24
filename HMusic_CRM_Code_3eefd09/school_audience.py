@@ -128,7 +128,7 @@ def rule_from_form(form):
         values=form.getlist(name)
         if any(not str(x).isdigit() for x in values):raise ValueError('Invalid family selection.')
         return sorted({int(x) for x in values})
-    return dict(mode=mode,selected=ids('parent_ids'),exclude=ids('exclude_ids'),
+    return dict(mode=mode,selected=ids('parent_ids'),include=ids('include_ids'),exclude=ids('exclude_ids'),
         teachers=form.getlist('audience_teachers'),courses=form.getlist('audience_courses'))
 
 def select_ids(catalog,rule):
@@ -139,7 +139,7 @@ def select_ids(catalog,rule):
             f['id'] in rule['selected'] if mode=='selected' else
             bool(set(f['teachers'])&set(rule['teachers'])) if mode=='teacher' else
             bool(set(f['courses'])&set(rule['courses'])))
-        if match and f['id'] not in rule['exclude']:result.append(f['id'])
+        if (match or (mode != 'selected' and f['id'] in rule.get('include', []))) and f['id'] not in rule['exclude']:result.append(f['id'])
     return sorted(set(result))
 
 def render_controls(catalog,rule=None,message=True,email=False):
@@ -160,7 +160,7 @@ def render_controls(catalog,rule=None,message=True,email=False):
     <div data-teacher-panel hidden><strong>Choose teachers</strong><div class="filter-options">{options('teachers','audience_teachers')}</div></div>
     <div data-course-panel hidden><strong>Choose courses / classes</strong><p class="muted">Includes past and upcoming classes. Recipients follow saved student rosters and reviewed class applications linked to existing family accounts. A class with no linked family accounts selects 0 families.</p><div class="filter-options">{options('courses','audience_courses')}</div></div>
     <label>Search parent or student<input type="search" data-family-search placeholder="Search parent or student name"></label>
-    <div class="family-list" data-family-list></div>
+    <p class="muted">Uncheck a family to leave them out. Search to add other families. Clear the search to see your selected group.</p><div data-include-fields hidden></div><div class="family-list" data-family-list></div>
     <details><summary>Exclude families</summary><label>Search exclusions<input type="search" data-exclude-search placeholder="Search families to exclude"></label><div class="family-list exclusions" data-exclude-list></div></details>
     <p role="status" data-recipient-summary></p><details><summary>View recipient list &amp; reasons</summary><div class="family-list" data-recipient-list></div></details>
     <p class="muted">Each family receives a private copy. Siblings share one family selection. Family accounts without login access are excluded.</p>

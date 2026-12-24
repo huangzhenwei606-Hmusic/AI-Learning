@@ -270,6 +270,20 @@ class DirectorPortalTest(unittest.TestCase):
         self.assertEqual(self.client.post(f'/director/inbox/{tid}',data={'action':'reply','body':'No permission'}).status_code,403)
         self.assertNotIn('No permission',str(self.sql('SELECT body FROM messages')))
 
+    def test_teacher_adjustments_are_saved_and_used_for_delivery(self):
+        self.director()
+        url = self.draft(audience='teacher',audience_teachers=['Xueyang Wang'],
+                         exclude_ids=['1'],include_ids=['2','3','999'])
+        self.assertEqual(self.sql('SELECT recipients FROM school_posts'),[('[2]',)])
+        rule = json.loads(self.sql('SELECT rule_json FROM school_audience_rules')[0][0])
+        self.assertEqual(rule['include'],[2,3,999])
+        self.assertEqual(rule['exclude'],[1])
+        preview = self.client.get(url).get_data(as_text=True)
+        self.assertIn('data-include-fields',preview)
+        self.publish(url)
+        self.assertEqual(self.sql('SELECT parent_id FROM school_deliveries'),[(2,)])
+        self.assertEqual(len(self.sql('SELECT id FROM messages')),1)
+
     def test_filters_edit_and_invalid_urls(self):
         self.director()
         url = self.draft(audience='teacher',audience_teachers=['Xueyang Wang'])
