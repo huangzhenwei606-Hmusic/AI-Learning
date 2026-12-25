@@ -14494,7 +14494,7 @@ def teacher_dashboard():
         let teacherGroupNameBaseline = '';
         let teacherGroupRosterDirty = false;
         function teacherHandleLessonCardClick(card, scheduleId, event) {{
-            if (event) event.stopPropagation();
+            if (event) {{ event.stopPropagation(); event.stopImmediatePropagation(); }}
             if (!teacherMultiOn) {{
                 openTeacherLessonPanel(scheduleId);
                 return;
