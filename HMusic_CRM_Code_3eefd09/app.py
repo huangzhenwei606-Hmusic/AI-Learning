@@ -2612,6 +2612,7 @@ def home():
         if require_parent():
             return redirect("/parent_portal")
         return redirect("/owner_login")
+    ensure_teacher_time_off_schema()
     from owner_dashboard import render_owner_dashboard
     return render_owner_dashboard(sqlite3.connect, hmusic_today(), get_missing_homework_lessons(), session.get("display_name"), request.args.get("day"), unread_message_count=get_unread_message_count("owner", "owner"))
 
@@ -8809,6 +8810,7 @@ def calendar():
         </span>
         """
 
+    course_legend_html += '<a href="/owner/teacher_time_off" style="color:#625076;font-size:12px;padding:5px">Off Time · bookings blocked / lesson review</a>'
     month_label = month_start.strftime("%B %Y")
     calendar_weeks = calendar_lib.Calendar(firstweekday=6).monthdatescalendar(month_start.year, month_start.month)
     weekday_names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
@@ -8819,6 +8821,9 @@ def calendar():
         for i, name in enumerate(weekday_names)
     )
 
+    ensure_teacher_time_off_schema()
+    from off_time_overview import load_overview, day_badges
+    off_time_records = load_overview(sqlite3.connect, hmusic_today())
     calendar_html = ""
     for week in calendar_weeks:
         calendar_html += "<tr>"
@@ -8826,7 +8831,7 @@ def calendar():
             date_key = day_obj.strftime("%Y-%m-%d")
             muted = "muted-day" if day_obj.month != month_start.month else ""
             today_class = "today-cell" if day_obj == date.today() else ""
-            event_cards = ""
+            event_cards = day_badges(off_time_records, date_key, selected_teacher)
             for booking in event_room_by_date.get(date_key, []):
                 event_cards += f"""
                 <a class="ev owner-studio-event" href="/owner_event_room_bookings#booking-{booking[0]}"
@@ -30140,6 +30145,12 @@ def owner_teacher_time_off(request_id):
     if not rows:
         rows = '<tr><td colspan="6">No lessons in this time off period.</td></tr>'
     hours = "Full day" if all_day else f"{start}–{end} each day"
+    from off_time_overview import load_overview
+    review_record = next((r for r in load_overview(sqlite3.connect, hmusic_today()) if r['id'] == request_id), None)
+    pending_rows = review_record['pending'] if review_record else []
+    review_choices = ''.join(f'<label><input type="checkbox" name="schedule_ids" value="{l[0]}"> {escape(str(l[1]))} · {escape(str(l[2]))} {escape(str(l[3]))}</label>' for l in pending_rows)
+    review_html = f'<section class="notice"><h2>{len(pending_rows)} lessons need review</h2><p>Keep the lesson and mark it reviewed, or use the cancellation controls below. Attendance is unchanged by review.</p><form method="POST" action="/owner/teacher_time_off/{request_id}/review">{review_choices}<button {"disabled" if not pending_rows else ""}>Reviewed — keep selected lessons</button></form></section>'
+
     return f'''<!doctype html><html><head><title>Teacher time off · H-Music</title>
     <meta name="viewport" content="width=device-width,initial-scale=1"><style>
     body{{font-family:Arial,sans-serif;background:#f7f7fb;padding:24px;color:#18202f}}main{{max-width:1100px;margin:auto;background:white;padding:24px;border-radius:12px}}
@@ -30147,7 +30158,7 @@ def owner_teacher_time_off(request_id):
     <a href="/owner/teacher_time_off">Off Time</a> · <a href="/notifications">Notifications</a> · <a href="/calendar">Calendar</a>
     <h1>Teacher time off: {escape(str(teacher))}</h1><p>{escape(str(first))} through {escape(str(last))} · {escape(hours)}</p>
     <p>{escape(str(reason or ''))}</p><p class="notice">{escape(message)}</p>
-    <p>Select the scheduled lessons to cancel. Existing attendance and cancelled lessons cannot be changed here.</p><p>To reschedule instead, <a href="/calendar?month={str(first)[:7]}">open the calendar for this period</a>. Off Time stays active until you release it.</p>
+    {review_html}<p>Select the scheduled lessons to cancel. Existing attendance and cancelled lessons cannot be changed here.</p><p>To reschedule instead, <a href="/calendar?month={str(first)[:7]}">open the calendar for this period</a>. Off Time stays active until you release it.</p>
     <form method="POST" onsubmit="return confirm('Cancel the selected lessons as Teacher Cancel?')">
     <label><input type="checkbox" onchange="document.querySelectorAll('[name=schedule_ids]').forEach(x=>x.checked=this.checked)"> Select all scheduled lessons</label>
     <table><thead><tr><th>Select</th><th>Date</th><th>Time</th><th>Student / group</th><th>Duration</th><th>Status</th></tr></thead><tbody>{rows}</tbody></table>

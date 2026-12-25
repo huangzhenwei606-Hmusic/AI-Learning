@@ -43,6 +43,26 @@ def install_owner_time_off(app, env):
         return [s for s in original_slots(*args,**kwargs) if not any(overlaps(r,s['teacher'],s['slot_date'],s['slot_time'],s.get('duration',30)) for r in rows)]
     env['get_available_open_slots']=slots
 
+    @app.route('/owner/teacher_time_off/<int:request_id>/review',methods=['POST'])
+    def acknowledge_off_time(request_id):
+        if not env['require_owner'](): return redirect('/owner_login')
+        from off_time_overview import load_overview, ensure_review_schema
+        records=load_overview(env['sqlite3'].connect,env['hmusic_today']())
+        record=next((r for r in records if r['id']==request_id),None)
+        if not record: return 'Off Time not found or released.',404
+        try: selected={int(x) for x in request.form.getlist('schedule_ids')}
+        except ValueError: return 'Invalid selection',400
+        allowed={r[0] for r in record['pending']}
+        if not selected or not selected.issubset(allowed):return 'Refresh and select lessons awaiting review.',400
+        conn=env['sqlite3'].connect('hmusic.db')
+        try:
+            cur=conn.cursor();ensure_review_schema(cur)
+            for sid in selected:
+                cur.execute('INSERT INTO owner_off_time_reviews(request_id,schedule_id,reviewed_at) VALUES(?,?,?) ON CONFLICT(request_id,schedule_id) DO NOTHING',(request_id,sid,datetime.now().isoformat()))
+            conn.commit()
+        finally:conn.close()
+        return redirect('/owner/teacher_time_off/'+str(request_id))
+
     @app.route('/owner/teacher_time_off',methods=['GET','POST'])
     def owner_time_off_list():
         if not env['require_owner']():
