@@ -3971,7 +3971,7 @@ def teachers():
             <h1>Teacher Management</h1>
             <p class="note">Use Teacher Course Rates for different pay by lesson type, trial, or group class.</p>
             <a class="button" href="/">Home</a>
-            <a class="button" href="/add_teacher">Add Teacher</a>
+            <a class="button" href="/add_teacher">Add Teacher</a> <a class="button" href="/owner/teacher_time_off">Off Time</a>
             <a class="button" href="/rate_overrides">Teacher Course Rates</a>
             <a class="button" href="/add_teacher_course_rate">Add Course Pay</a>
             <a class="button" href="/teacher_permissions">Teacher Permissions</a>
@@ -11500,6 +11500,11 @@ def add_schedule():
                 conn.rollback()
                 conn.close()
                 return str(escape(str(error))), 400
+        try:
+            hmusic_check_owner_off_time(teacher, [(start_date_obj + timedelta(days=7*i) if schedule_type == 'weekly' else start_date_obj).strftime('%Y-%m-%d') for i in range(number_of_lessons)], lesson_time, duration)
+        except ValueError as error:
+            conn.rollback(); conn.close()
+            return str(escape(str(error))), 400
         auto_link_student_teacher(cursor, student_name, teacher)
         resolved_enrollment_id = hmusic_resolve_enrollment_id(
             cursor,
@@ -18324,6 +18329,11 @@ def calendar_lesson_action():
                         target_date_obj = datetime.strptime(old_lesson_date, "%Y-%m-%d").date() + timedelta(days=day_delta)
                     except ValueError:
                         target_date_obj = new_date_obj
+                try:
+                    hmusic_check_owner_off_time(row[2], [target_date_obj.strftime('%Y-%m-%d')], new_time, row[10] or 30)
+                except ValueError as error:
+                    conn.rollback(); conn.close()
+                    return {'ok': False, 'error': str(error)}, 400
                 cursor.execute("""
                 UPDATE schedule
                 SET lesson_date = ?, weekday = ?, lesson_time = ?,
@@ -30134,10 +30144,10 @@ def owner_teacher_time_off(request_id):
     <meta name="viewport" content="width=device-width,initial-scale=1"><style>
     body{{font-family:Arial,sans-serif;background:#f7f7fb;padding:24px;color:#18202f}}main{{max-width:1100px;margin:auto;background:white;padding:24px;border-radius:12px}}
     table{{width:100%;border-collapse:collapse;margin:20px 0}}td,th{{padding:12px;text-align:left;border-bottom:1px solid #ddd}}button{{background:#4f46e5;color:white;border:0;padding:12px;border-radius:8px;cursor:pointer}}.notice{{padding:12px;background:#eef2ff}}label{{display:block;margin:14px 0}}</style></head><body><main>
-    <a href="/notifications">Notifications</a> · <a href="/calendar">Calendar</a>
+    <a href="/owner/teacher_time_off">Off Time</a> · <a href="/notifications">Notifications</a> · <a href="/calendar">Calendar</a>
     <h1>Teacher time off: {escape(str(teacher))}</h1><p>{escape(str(first))} through {escape(str(last))} · {escape(hours)}</p>
     <p>{escape(str(reason or ''))}</p><p class="notice">{escape(message)}</p>
-    <p>Select the scheduled lessons to cancel. Existing attendance and cancelled lessons cannot be changed here.</p>
+    <p>Select the scheduled lessons to cancel. Existing attendance and cancelled lessons cannot be changed here.</p><p>To reschedule instead, <a href="/calendar?month={str(first)[:7]}">open the calendar for this period</a>. Off Time stays active until you release it.</p>
     <form method="POST" onsubmit="return confirm('Cancel the selected lessons as Teacher Cancel?')">
     <label><input type="checkbox" onchange="document.querySelectorAll('[name=schedule_ids]').forEach(x=>x.checked=this.checked)"> Select all scheduled lessons</label>
     <table><thead><tr><th>Select</th><th>Date</th><th>Time</th><th>Student / group</th><th>Duration</th><th>Status</th></tr></thead><tbody>{rows}</tbody></table>
@@ -46412,6 +46422,12 @@ def add_enrollment_schedule(enrollment_id):
 
         start_date_obj = datetime.strptime(start_date, "%Y-%m-%d")
 
+        try:
+            hmusic_check_owner_off_time(e[4], [(start_date_obj + timedelta(days=7*i) if schedule_type == 'weekly' else start_date_obj).strftime('%Y-%m-%d') for i in range(number_of_lessons)], lesson_time, e[5] or 30)
+        except ValueError as error:
+            conn.rollback(); conn.close()
+            return str(escape(str(error))), 400
+
         generated_count = 0
 
         for i in range(number_of_lessons):
@@ -50724,6 +50740,11 @@ def api_teacher_add_schedule():
             conn.rollback()
             conn.close()
             return {'ok': False, 'error': str(error)}, 400
+    try:
+        hmusic_check_owner_off_time(teacher_name, [(date_obj + timedelta(days=7*i) if schedule_type == 'weekly' else date_obj).strftime('%Y-%m-%d') for i in range(number_of_lessons)], lesson_time, duration)
+    except ValueError as error:
+        conn.rollback(); conn.close()
+        return {'ok': False, 'error': str(error)}, 400
     auto_link_student_teacher(cursor, student_name, teacher_name)
     enrollment_id = hmusic_resolve_enrollment_id(cursor, student_name, course_type_id=course_id, teacher_name=teacher_name, course_type_name=course_name)
     now = hmusic_now().strftime("%Y-%m-%d %H:%M")
@@ -51026,3 +51047,6 @@ register_teacher_room_booking(app, globals())
 
 from owner_room_timeline import register_owner_room_timeline
 register_owner_room_timeline(app, globals())
+
+from owner_time_off import install_owner_time_off
+install_owner_time_off(app, globals())
