@@ -79,4 +79,8 @@ def load_owner_dashboard(connect, today, homework_rows, selected_date=None, unre
 
 def render_owner_dashboard(connect,today,homework_rows,display_name,selected_date=None, unread_message_count=None):
     data=load_owner_dashboard(connect,today,homework_rows,selected_date,unread_message_count)
+    from off_time_overview import load_overview
+    records=load_overview(connect,today)
+    data['off_time_records']=[r for r in records if r['upcoming'] or r['count']]
+    data['off_time_pending']=sum(r['count'] for r in records if r['status']=='owner_blocked')
     return render_template('owner_home.html',**data,display_name=display_name or 'Owner')
