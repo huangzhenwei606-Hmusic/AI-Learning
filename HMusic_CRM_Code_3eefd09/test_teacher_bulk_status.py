@@ -12,8 +12,8 @@ class TeacherBulkStatusTest(unittest.TestCase):
         self.path=str(Path(self.tmp.name)/'db')
         with sqlite3.connect(self.path) as db:
             db.execute('CREATE TABLE group_session_teachers(schedule_id,teacher_name)')
-            db.execute('CREATE TABLE schedule(id INTEGER PRIMARY KEY,teacher)')
-            db.executemany('INSERT INTO schedule VALUES(?,?)',[(1,'Jenny'),(2,'Jenny'),(3,'Other')])
+            db.execute('CREATE TABLE schedule(id INTEGER PRIMARY KEY,teacher,status)')
+            db.executemany('INSERT INTO schedule(id,teacher) VALUES(?,?)',[(1,'Jenny'),(2,'Jenny'),(3,'Other')])
         self.calls=[];self.notices=[];self.allowed=True;self.failures=set()
         self.app=Flask(__name__)
         def apply(sid,status,**kw):
@@ -29,6 +29,14 @@ class TeacherBulkStatusTest(unittest.TestCase):
         exec(compile(ast.Module(body=[fn],type_ignores=[]),'app.py','exec'),scope)
         self.app.add_url_rule('/bulk',view_func=scope[fn.name],methods=['POST'])
         self.client=self.app.test_client()
+
+    def test_cancelled_present_requires_confirmation(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE schedule SET status='excused_24h' WHERE id=2")
+        for ids in [[1,2],[2]]:
+            self.assertEqual(self.client.post('/bulk',json=dict(schedule_ids=ids,status='present')).status_code,409)
+            self.assertEqual(self.calls,[])
+        self.assertEqual(self.client.post('/bulk',json=dict(schedule_ids=[2],status='present',confirm_cancelled_present=True)).json['updated'],1)
 
     def test_calendar_endpoint_contract(self):
         scope=dict(self.scope,ensure_calendar_lesson_panel_schema=lambda:None,require_teacher=lambda:True,
