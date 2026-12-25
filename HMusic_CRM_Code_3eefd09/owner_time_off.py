@@ -1,5 +1,6 @@
 """Owner-created leave blocks; existing lessons change only through review."""
 from datetime import datetime
+from pathlib import Path
 from html import escape
 from flask import request, redirect, render_template_string
 
@@ -52,6 +53,20 @@ def install_owner_time_off(app, env):
             cur=conn.cursor()
             cur.execute('SELECT teacher_name FROM teachers WHERE active=1 ORDER BY teacher_name')
             teachers=[r[0] for r in cur.fetchall()]
+            if request.method=='GET' and request.args.get('preview')=='1':
+                teacher=request.args.get('teacher','');first=request.args.get('start_date','');last=request.args.get('end_date') or first
+                start=request.args.get('start_time','');end=request.args.get('end_time','');all_day=request.args.get('all_day')=='1'
+                try:
+                    datetime.strptime(first,'%Y-%m-%d');datetime.strptime(last,'%Y-%m-%d')
+                    if teacher not in teachers or last<first: raise ValueError()
+                    if not all_day:
+                        datetime.strptime(start,'%H:%M');datetime.strptime(end,'%H:%M')
+                        if start>=end: raise ValueError()
+                except ValueError:
+                    return {'ok':False,'error':'Choose a teacher and valid dates / hours.'},400
+                cur.execute("SELECT id,student_name,lesson_date,lesson_time,duration,status FROM schedule WHERE teacher=? AND lesson_date>=? AND lesson_date<=? ORDER BY lesson_date,lesson_time",(teacher,first,last))
+                lessons=[{'id':r[0],'student':r[1],'date':r[2],'time':r[3],'duration':r[4] or 30,'status':r[5] or 'scheduled'} for r in cur.fetchall() if overlaps((teacher,first,last,start,end,all_day),teacher,r[2],r[3],r[4] or 30)]
+                return {'ok':True,'lessons':lessons}
             if request.method=='POST':
                 if request.form.get('action')=='release':
                     cur.execute("UPDATE teacher_time_off_requests SET status='released',updated_at=? WHERE id=? AND status='owner_blocked'",(datetime.now().isoformat(),request.form.get('id')))
@@ -77,4 +92,4 @@ def install_owner_time_off(app, env):
             conn.close()
         return render_template_string(PAGE,teachers=teachers,rows=rows,csrf=env['hmusic_csrf_token']())
 
-PAGE='''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Teacher Off Time</title><style>body{font:16px system-ui;background:#f7f7fb;color:#18202f;padding:24px}main{max-width:1000px;margin:auto}section{background:white;padding:24px;border-radius:12px;margin:20px 0}label{display:block;margin:14px 0}input,select,textarea,button{font:inherit;padding:10px;max-width:100%;box-sizing:border-box}button{background:#6250d9;color:white;border:0;border-radius:8px}td,th{padding:12px;text-align:left;border-bottom:1px solid #ddd}.table{overflow:auto}</style></head><body><main><a href="/teachers">Teachers</a> · <a href="/calendar">Calendar</a><h1>Teacher Off Time</h1><section><h2>Set unavailable time</h2><p>New bookings are blocked. Existing lessons remain unchanged for your review.</p><form method="post"><input type="hidden" name="_csrf_token" value="{{csrf}}"><label>Teacher<select name="teacher" required>{% for t in teachers %}<option>{{t}}</option>{% endfor %}</select></label><label>From<input type="date" name="start_date" required></label><label>Through<input type="date" name="end_date"></label><label><input type="checkbox" name="all_day" value="1" checked> All day (uncheck to use hours below)</label><label>Start time<input type="time" name="start_time"></label><label>End time<input type="time" name="end_time"></label><label>Reason<textarea name="reason" maxlength="2000"></textarea></label><button>Save Off Time & review lessons</button></form></section><section><h2>Off Time history</h2><div class="table"><table><tr><th>Teacher</th><th>Dates / hours</th><th>Status</th><th>Actions</th></tr>{% for r in rows %}<tr><td>{{r[1]}}</td><td>{{r[2]}} – {{r[3]}}<br>{{'All day' if r[6] else r[4]+' – '+r[5]}}</td><td>{{r[7]}}</td><td><a href="/owner/teacher_time_off/{{r[0]}}">Review lessons</a>{% if r[7]=='owner_blocked' %}<form method="post" onsubmit="return confirm('Release this Off Time? Existing lessons remain unchanged.')"><input type="hidden" name="_csrf_token" value="{{csrf}}"><input type="hidden" name="action" value="release"><input type="hidden" name="id" value="{{r[0]}}"><button>Release Off Time</button></form>{% endif %}</td></tr>{% endfor %}</table></div></section></main></body></html>'''
+PAGE = Path(__file__).with_name('owner_time_off.html').read_text()
