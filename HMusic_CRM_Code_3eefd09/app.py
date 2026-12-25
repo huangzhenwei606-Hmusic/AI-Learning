@@ -14005,12 +14005,12 @@ def teacher_dashboard():
         return f"""
         <div class="calendar-event{event_class}"
              draggable="true" style="border-left-width:3px;{course_style}" onclick="teacherHandleLessonCardClick(this, {lesson[0]}, event);"
-             data-id="{lesson[0]}" data-date="{escape(str(lesson[1] or ''))}"
+             data-status="{escape(str(lesson_status))}" data-id="{lesson[0]}" data-date="{escape(str(lesson[1] or ''))}"
              data-time="{escape(str(lesson[2] or ''))}"
             data-student="{escape(str(lesson[3] or ''))}"
             data-teacher="{escape(str(teacher_name or ''))}">
             <label class="teacher-select-box" onclick="event.stopPropagation();">
-                <input type="checkbox" class="teacher-select-input" value="{lesson[0]}" onchange="teacherMultiUpdate()">
+                <input type="checkbox" class="teacher-select-input" value="{lesson[0]}" onchange="teacherMultiSelectionChanged(this)">
             </label>
             <div class="event-top">
                 <span class="event-time"><span class="calendar-time-chip">{time_range}</span></span>
@@ -14502,7 +14502,7 @@ def teacher_dashboard():
             const checkbox = card ? card.querySelector('.teacher-select-input') : null;
             if (!checkbox) return;
             checkbox.checked = !checkbox.checked;
-            teacherMultiUpdate();
+            teacherMultiSelectionChanged(checkbox);
         }}
         function teacherSelectMobileDate(dateStr) {{
             document.querySelectorAll('.teacher-mobile-date[data-date]').forEach(button => {{
@@ -14718,6 +14718,11 @@ def teacher_dashboard():
         function teacherLessonHistory() {{ if (activeTeacherLesson) window.location.href = '/add_lesson/' + encodeURIComponent(activeTeacherLesson.student || ''); }}
 
         let teacherDrag = null;
+        function teacherMultiSelectionChanged(source) {{
+            document.querySelectorAll('.teacher-select-input').forEach(cb => {{ if (cb.value === source.value) cb.checked = source.checked; }});
+            teacherMultiUpdate();
+        }}
+        function teacherCancelledStatus(status) {{ return ['excused','excused_24h','teacher_cancelled','last_min_cancel','no_show'].includes(status) || String(status || '').startsWith('cancel'); }}
         function teacherMultiSelectedIds() {{
             return Array.from(new Set(Array.from(document.querySelectorAll('.teacher-select-input:checked')).map(cb => cb.value)));
         }}
@@ -14751,7 +14756,7 @@ def teacher_dashboard():
             const through = throughDate || document.getElementById('teacherSelectThrough').value || from;
             if (!from || !through || from > through) {{ alert('Choose a valid date or date range.'); return; }}
             const cards = Array.from(document.querySelectorAll('.calendar-event[data-id]'));
-            const matches = cards.filter(card => card.dataset.date >= from && card.dataset.date <= through && card.querySelector('.teacher-select-input'));
+            const matches = cards.filter(card => card.dataset.date >= from && card.dataset.date <= through && !teacherCancelledStatus(card.dataset.status) && card.querySelector('.teacher-select-input'));
             if (!matches.length) {{ alert('No lessons on these dates in the current calendar view.'); return; }}
             if (new Set(matches.map(card => card.dataset.id)).size > 100) {{ alert('Select at most 100 lessons. Choose a shorter date range.'); return; }}
             if (!teacherMultiOn) teacherMultiToggle();
@@ -14775,7 +14780,14 @@ def teacher_dashboard():
             const payload = {{action, schedule_ids: ids}};
             if (action === 'set_status') payload.status = document.getElementById('teacherMultiStatus').value;
             const label = action === 'cancel_lessons' ? 'Teacher Cancel' : document.getElementById('teacherMultiStatus').selectedOptions[0].textContent;
-            if (!confirm('Update ' + ids.length + ' selected lesson(s) to ' + label + '?')) return;
+            const cards = ids.map(id => Array.from(document.querySelectorAll('.calendar-event[data-id]')).find(card => card.dataset.id === String(id)));
+            const changes = cards.map(card => (card.dataset.student || 'Student') + ' · ' + card.dataset.date + ': ' + (card.dataset.status || 'scheduled') + ' → ' + label);
+            if (payload.status === 'present' && cards.some(card => teacherCancelledStatus(card.dataset.status))) {{
+                if (ids.length !== 1) {{ alert('Restore cancelled lessons individually after reviewing attendance.'); return; }}
+                if (!confirm('Restore this cancelled lesson to Present? This may deduct lesson credit.')) return;
+                payload.confirm_cancelled_present = true;
+            }}
+            if (!confirm('Review ' + ids.length + ' selected lesson(s):\\n' + changes.join('\\n'))) return;
             if ((action === 'cancel_lessons') || (action === 'set_status' && payload.status === 'teacher_cancelled')) payload.notify_parent_on_teacher_cancel = confirm('Send cancel notice to parent? OK = send, Cancel = save without notifying.');
             teacherMultiSaving = true;
             fetch('/teacher_multi_select_action', {{
@@ -14963,7 +14975,7 @@ def teacher_dashboard():
                 const cb = card.querySelector('.teacher-select-input');
                 if (cb) {{
                     cb.checked = !cb.checked;
-                    teacherMultiUpdate();
+                    teacherMultiSelectionChanged(cb);
                 }}
                 e.preventDefault();
                 e.stopPropagation();
@@ -16790,6 +16802,17 @@ def teacher_multi_select_action():
         notification_body = f"{teacher_name} cancelled {len(owned_ids)} selected lesson(s)."
     else:
         return {"ok": False, "error": "Invalid action."}, 400
+
+    if target_status == "present":
+        check = sqlite3.connect("hmusic.db")
+        try:
+            cur = check.cursor()
+            cur.execute("SELECT id, status FROM schedule WHERE id IN (" + ",".join("?" for _ in owned_ids) + ")", tuple(owned_ids))
+            cancelled = [sid for sid, old in cur.fetchall() if old in {"excused", "excused_24h", "teacher_cancelled", "last_min_cancel", "no_show"} or str(old or "").startswith("cancel")]
+        finally:
+            check.close()
+        if cancelled and (len(owned_ids) != 1 or data.get("confirm_cancelled_present") is not True):
+            return {"ok": False, "error": "Restore cancelled lessons individually with explicit confirmation."}, 409
 
     updated = 0
     errors = []
@@ -50300,6 +50323,17 @@ def api_teacher_lesson_bulk_status():
     conn.close()
     if set(owned_ids) != set(ids):
         return {"ok": False, "error": "Choose only lessons assigned to you"}, 403
+    if status == "present":
+        check = sqlite3.connect("hmusic.db")
+        try:
+            cur = check.cursor()
+            cur.execute("SELECT id, status FROM schedule WHERE id IN (" + ",".join("?" for _ in owned_ids) + ")", tuple(owned_ids))
+            cancelled = [sid for sid, old in cur.fetchall() if old in {"excused", "excused_24h", "teacher_cancelled", "last_min_cancel", "no_show"} or str(old or "").startswith("cancel")]
+        finally:
+            check.close()
+        if cancelled and (len(owned_ids) != 1 or data.get("confirm_cancelled_present") is not True):
+            return {"ok": False, "error": "Restore cancelled lessons individually with explicit confirmation."}, 409
+
     updated = 0
     errors = []
     parent_notices = 0
