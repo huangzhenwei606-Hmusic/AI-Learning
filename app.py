@@ -128,7 +128,7 @@ def hmusic_teacher_student_rows(cursor, teacher_name=None, include_all=False):
         return []
 
     cursor.execute("""
-    SELECT base.student_name, COALESCE(st.parent_name, '')
+    SELECT MIN(base.student_name) AS student_name, COALESCE(MIN(st.parent_name), '')
     FROM (
         SELECT TRIM(student_name) AS student_name
         FROM enrollments
