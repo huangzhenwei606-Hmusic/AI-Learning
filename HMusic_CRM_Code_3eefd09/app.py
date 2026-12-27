@@ -4110,7 +4110,7 @@ def add_teacher():
         conn = sqlite3.connect("hmusic.db")
         cursor = conn.cursor()
         try:
-            cursor.execute("SELECT 1 FROM teachers WHERE teacher_name = ?", (teacher_name,))
+            cursor.execute("SELECT 1 FROM teachers WHERE LOWER(TRIM(teacher_name)) = LOWER(?)", (teacher_name,))
             if cursor.fetchone():
                 conn.close()
                 return render_add_teacher_form("A teacher with this name already exists. Please edit the existing teacher or use a different name.", request.form)
@@ -4211,6 +4211,11 @@ def edit_teacher(teacher_id):
     if request.method == "POST":
         teacher_name = (request.form.get("teacher_name") or "").strip()
         requested_username = (request.form.get("username") or "").strip() or teacher_login_username(teacher_name)
+        cursor.execute("SELECT 1 FROM teachers WHERE LOWER(TRIM(teacher_name)) = LOWER(?) AND id != ?",
+                       (teacher_name, teacher_id))
+        if not teacher_name or cursor.fetchone():
+            conn.close()
+            return '<h1>Enter a unique teacher name.</h1><a href="/teachers">Back to Teachers</a>', 409
         username = unique_teacher_username(cursor, requested_username, teacher_id, old_name)
         password = request.form.get("password")
         email = request.form.get("email")
@@ -50952,6 +50957,9 @@ def initialize_runtime_database():
         ensure_postgres_teacher_permission_schema()
         ensure_postgres_attendance_credit_schema()
         ensure_postgres_message_attachment_schema()
+        from teacher_profile_cleanup import ensure_unique_teacher_profiles
+        with sqlite3.connect("hmusic.db") as teacher_db:
+            ensure_unique_teacher_profiles(teacher_db)
     else:
         ensure_production_schema()
         for schema_name in _runtime_schema_names:
