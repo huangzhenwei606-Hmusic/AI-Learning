@@ -11108,6 +11108,7 @@ def add_schedule():
     if request.method == "POST":
         action = request.form.get("action")
         student_mode = request.form.get("student_mode", "existing")
+        temporary_room_lesson = False
         allow_unassigned_teacher_schedule = (
             action == "create_unassigned_teacher_schedule"
             and require_teacher()
@@ -11176,7 +11177,28 @@ def add_schedule():
         teacher = request.form.get("teacher")
         if require_teacher() and not require_owner():
             teacher = session.get("teacher_name")
-            if is_group_submission:
+            if student_mode in ("room_roster", "room_typed"):
+                if not teacher_has_permission(teacher, "view_room_availability"):
+                    conn.close()
+                    return "Room access required.", 403
+                if is_group_submission or request.form.get("schedule_type") != "one_time":
+                    conn.close()
+                    return "Choose one student and one lesson.", 400
+                try:
+                    student_name, temporary_room_lesson = app.extensions["teacher_room_booking"]["room_student"](
+                        cursor, teacher, student_mode, request.form.get("student_name")
+                    )
+                except ValueError as exc:
+                    conn.close()
+                    return escape(str(exc)), 400
+                if request.form.get("reviewed_as") != ("temporary" if temporary_room_lesson else "roster"):
+                    conn.close()
+                    return "Student details changed. Please check the room and review again.", 409
+                teacher_linked = teacher_selected_existing_student = not temporary_room_lesson
+                allow_unassigned_teacher_schedule = temporary_room_lesson
+                if temporary_room_lesson:
+                    temporary_schedule_note = "Typed in Room Availability. Please check the student and enrollment."
+            elif is_group_submission:
                 teacher_linked = bool(submitted_group_names) and all(
                     teacher_can_access_student_record(cursor, name, teacher)
                     for name in submitted_group_names
@@ -11515,14 +11537,16 @@ def add_schedule():
         except ValueError as error:
             conn.rollback(); conn.close()
             return str(escape(str(error))), 400
-        auto_link_student_teacher(cursor, student_name, teacher)
-        resolved_enrollment_id = hmusic_resolve_enrollment_id(
-            cursor,
-            student_name,
-            course_type_id=course_id,
-            teacher_name=teacher,
-            course_type_name=course_name
-        )
+        resolved_enrollment_id = None
+        if not temporary_room_lesson:
+            auto_link_student_teacher(cursor, student_name, teacher)
+            resolved_enrollment_id = hmusic_resolve_enrollment_id(
+                cursor,
+                student_name,
+                course_type_id=course_id,
+                teacher_name=teacher,
+                course_type_name=course_name
+            )
 
         for i in range(number_of_lessons):
             if schedule_type == "weekly":

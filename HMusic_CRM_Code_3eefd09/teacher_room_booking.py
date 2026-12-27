@@ -145,28 +145,70 @@ def register_teacher_room_booking(app, api):
         if json_mode:return {'ok':False,'requires_room_confirmation':True,'room_conflict_token':warning['token'],'conflicts':warning['conflicts']},409
         fields=list(values.items(multi=True)) if hasattr(values,'getlist') else list(values.items())
         fields=[(k,v) for k,v in fields if k not in ('_csrf_token','csrf_token','room_conflict_token','ignore_room_conflict','room_conflict_note')]
+        # The normal HTML form injector only runs on 200 responses, not this 409.
+        if api.get('hmusic_csrf_token'):
+            fields.append(('_csrf_token', api['hmusic_csrf_token']()))
         return render_template_string(STYLE+'''<main><section class="panel"><h1>Room occupied — review conflict</h1><p>Choose another room or time, or acknowledge and continue.</p><div class="warning">{% for x in conflicts %}<div>Occupied · {{x.date}} · {{x.start}}–{{x.end}}</div>{% endfor %}</div><form method="post">{% for k,v in fields %}<input type="hidden" name="{{k}}" value="{{v}}">{% endfor %}<input type="hidden" name="room_conflict_token" value="{{token}}"><label><input type="checkbox" name="ignore_room_conflict" value="1" required> I understand the conflict and choose to ignore it.</label><label>Note (optional)<input name="room_conflict_note" maxlength="1000"></label><button>Ignore conflict and continue</button></form><p><a href="/teacher_room_lesson">Change room or time</a></p></section></main>''',fields=fields,token=warning['token'],conflicts=warning['conflicts']),409
 
-    @app.get('/api/teacher/room_options')
+    def room_student(cursor, teacher, mode, raw_name):
+        """Share the same teacher-scoped resolution at review and confirmation."""
+        name = (raw_name or '').strip()
+        if not name or mode not in ('room_roster', 'room_typed'):
+            raise ValueError('Select a student or enter their full name.')
+        if mode == 'room_typed':
+            name = ' '.join(name.split())
+            if (len(name) > 120 or any(ch in name for ch in '<>\x00')
+                    or api['hmusic_clean_student_picker_value'](name) != name):
+                raise ValueError('Enter only the student’s full name (up to 120 characters).')
+        roster = api['hmusic_teacher_student_rows'](cursor, teacher, include_all=False)
+        for row in roster:
+            if row[0].casefold() == name.casefold():
+                return row[0], False
+        if mode != 'room_typed':
+            raise ValueError('Choose a student from your list or switch to Type a name.')
+        # The CRM links families and credits by name. Never treat a different
+        # teacher's student as a new walk-in or disclose their profile.
+        cursor.execute("""
+            SELECT 1 FROM students WHERE LOWER(TRIM(name)) = LOWER(?)
+            UNION ALL SELECT 1 FROM enrollments WHERE LOWER(TRIM(student_name)) = LOWER(?)
+            UNION ALL SELECT 1 FROM schedule WHERE LOWER(TRIM(student_name)) = LOWER(?)
+            LIMIT 1
+        """, (name, name, name))
+        if cursor.fetchone():
+            raise ValueError('This name needs office review. Check the full name or ask the office to assign the student.')
+        return name, True
+
+    @app.route('/api/teacher/room_options', methods=['GET', 'POST'])
     def teacher_room_options():
         teacher,error=identity('view_room_availability')
         if error:return error
         api['ensure_calendar_lesson_panel_schema']()
         conn=connect()
         try:
-            c=conn.cursor();day=request.args.get('date','');start=request.args.get('time','')
+            values = request.form if request.method == 'POST' else request.args
+            c=conn.cursor();day=values.get('date','');start=values.get('time','')
             datetime.strptime(day,'%Y-%m-%d');minute(start)
-            student=request.args.get('student','')
-            if student and not api['teacher_can_access_student_record'](c,student,teacher):abort(403)
-            c.execute('SELECT duration FROM course_types WHERE id=? AND COALESCE(active,1)=1',(request.args.get('course_type_id'),))
+            student = values.get('student', '')
+            temporary = False
+            if request.method == 'POST':
+                if not api['teacher_has_permission'](teacher,'add_own_schedule'):abort(403)
+                try:
+                    student, temporary = room_student(c, teacher, values.get('student_mode'), student)
+                except ValueError as exc:
+                    return {'ok':False, 'error':str(exc)}, 400
+            elif student and not api['teacher_can_access_student_record'](c,student,teacher):abort(403)
+            c.execute('SELECT duration FROM course_types WHERE id=? AND COALESCE(active,1)=1',(values.get('course_type_id'),))
             course=c.fetchone()
             if not course:raise ValueError('Choose an active course.')
-            price=api['get_final_pricing'](student,teacher,request.args.get('course_type_id')) if student else None
+            price=api['get_final_pricing'](student,teacher,values.get('course_type_id')) if student and not temporary else None
             duration=int(price['duration'] if price else course[0]);items=[]
             for room in rooms(c):
                 occupied=occupancy(c,room,day,start,duration,exists)
                 items.append({**room,'status':'Occupied' if occupied else 'Available','occupied':public_conflicts(occupied)})
-            return {'ok':True,'duration':duration,'rooms':items}
+            result = {'ok':True,'duration':duration,'rooms':items}
+            if request.method == 'POST':
+                result.update(student=student, temporary=temporary)
+            return result
         except (ValueError,TypeError):return {'ok':False,'error':'Choose a valid date, time, student and course.'},400
         finally:conn.close()
 
@@ -208,4 +250,4 @@ def register_teacher_room_booking(app, api):
         finally:conn.close()
         return render_template_string(STYLE+'''<main><h1>Teacher room conflict overrides</h1><p><a href="/executive_dashboard">Owner dashboard</a></p><div class="scroll panel"><table><tr><th>Recorded</th><th>Teacher / lesson</th><th>Conflicting occupancy</th><th>Note</th></tr>{% for r in records %}<tr><td>#{{r.id}}<br>{{r.created}}</td><td>{{r.teacher}}<br>{{r.payload.student}}<br>{{r.payload.location_name}} / {{r.payload.room_name}} · #{{r.payload.room_id}}<br>{{r.payload.dates|join(', ')}} · {{r.payload.start}} · {{r.payload.duration}}m<br>New schedule IDs {{r.ids|join(', ')}}</td><td>{% for x in r.conflicts %}{{x.date}} {{x.start}}–{{x.end}} · {{x.kind}} #{{x.id}}<br>{% endfor %}</td><td>{{r.note or 'No note'}}</td></tr>{% else %}<tr><td colspan="4">No overrides recorded.</td></tr>{% endfor %}</table></div></main>''',records=records)
 
-    app.extensions['teacher_room_booking']={'prepare':prepare,'record':record,'resolve_room':resolve_room,'warning_response':warning_response}
+    app.extensions['teacher_room_booking']={'prepare':prepare,'record':record,'resolve_room':resolve_room,'warning_response':warning_response,'room_student':room_student}
