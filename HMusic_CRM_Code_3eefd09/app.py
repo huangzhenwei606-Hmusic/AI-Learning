@@ -265,7 +265,7 @@ def hmusic_teacher_student_rows(cursor, teacher_name=None, include_all=False):
     WHERE base.student_name IS NOT NULL
     AND TRIM(base.student_name) != ''
     GROUP BY LOWER(TRIM(base.student_name))
-    ORDER BY base.student_name
+    ORDER BY LOWER(TRIM(base.student_name))
     """, (teacher, teacher, teacher))
     return cursor.fetchall()
 

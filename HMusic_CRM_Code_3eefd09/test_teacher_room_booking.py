@@ -10,6 +10,7 @@ from flask import Flask,request,session,redirect
 from html import escape
 from urllib.parse import urlencode
 from werkzeug.datastructures import MultiDict
+from owner_time_off import install_owner_time_off
 from teacher_room_booking import register_teacher_room_booking,occupancy,rooms,resolve_room,schema
 
 class RoomBookingTests(unittest.TestCase):
@@ -18,6 +19,7 @@ class RoomBookingTests(unittest.TestCase):
         self.connect=lambda:sqlite3.connect(self.db)
         c=self.connect();c.executescript('''
         CREATE TABLE studio_locations(id INTEGER PRIMARY KEY,location_name,active);
+        CREATE TABLE teacher_time_off_requests(teacher_name,start_date,end_date,start_time,end_time,all_day,status);
         CREATE TABLE studio_rooms(id INTEGER PRIMARY KEY,location_id,room_name,active);
         INSERT INTO studio_locations VALUES(1,'Campus A',1),(2,'Campus B',1);
         INSERT INTO studio_rooms VALUES(1,1,'Room 1',1),(2,2,'Room 1',1),(3,1,'Event Room',1);
@@ -35,6 +37,9 @@ class RoomBookingTests(unittest.TestCase):
             return session['teacher_name'],None
         self.exists=lambda c,t:bool(c.execute('SELECT name FROM sqlite_master WHERE name=?',(t,)).fetchone())
         self.api={'teacher_api_identity':identity,'teacher_has_permission':lambda *a:self.allowed,'sqlite3':SimpleNamespace(connect=lambda _:self.connect()),'sqlite_table_exists':self.exists,'using_postgres':lambda:False,'ensure_calendar_lesson_panel_schema':lambda:None,'teacher_can_access_student_record':lambda c,s,t:s=='Own student','get_final_pricing':lambda *a:None,'hmusic_teacher_student_rows':lambda *a,**k:[('Own student',)],'require_owner':lambda:bool(session.get('owner'))}
+        self.api.update(ensure_teacher_time_off_schema=lambda:None, schedule_has_conflict=lambda *a:False,
+                        get_available_open_slots=lambda:[])
+        install_owner_time_off(self.app,self.api)
         register_teacher_room_booking(self.app,self.api);self.service=self.app.extensions['teacher_room_booking'];self.client=self.app.test_client()
         with self.client.session_transaction() as s:s['teacher_name']='Teacher A'
     def tearDown(self):self.tmp.cleanup()
@@ -127,7 +132,7 @@ class RoomBookingTests(unittest.TestCase):
         with self.assertRaises(ValueError):resolve_room(c.cursor(),{'room_id':1})
         c.rollback();c.close()
 
-    def test_browser_add_conflict_confirmation_creates_audited_lesson(self):
+    def register_web_add(self):
         c=self.connect();c.execute('CREATE TABLE students(name)');c.execute("INSERT INTO students VALUES('Own student')")
         for column in ['group_size','group_student_names','billing_decision','custom_lesson_count']:
             c.execute('ALTER TABLE schedule ADD COLUMN '+column)
@@ -139,6 +144,22 @@ class RoomBookingTests(unittest.TestCase):
                'get_final_pricing':lambda *a,**kw:pricing,'auto_link_student_teacher':lambda *a:None,'hmusic_resolve_enrollment_id':lambda *a,**k:1}
         exec(compile(ast.Module(body=[fn],type_ignores=[]),'browser-add','exec'),scope)
         self.app.add_url_rule('/add_schedule','test_web_add',scope['add_schedule'],methods=['POST'])
+
+    def test_browser_add_available_room_saves_one_lesson(self):
+        self.register_web_add()
+        data = {**self.payload(), 'start_date':'2026-12-27', 'lesson_time':'15:45',
+                'package_type':'single', 'billing_decision':'existing_credits'}
+        response = self.client.post('/add_schedule', data=data)
+        self.assertEqual(response.status_code, 302, response.text)
+        self.assertIn('created=1', response.location)
+        conn = self.connect()
+        self.addCleanup(conn.close)
+        rows = conn.execute("""SELECT teacher,lesson_date,lesson_time,duration,location,room_id,status
+                              FROM schedule WHERE student_name='Own student'""").fetchall()
+        self.assertEqual(rows, [('Teacher A','2026-12-27','15:45',45,'Campus A',1,'scheduled')])
+
+    def test_browser_add_conflict_confirmation_creates_audited_lesson(self):
+        self.register_web_add()
         data={**self.payload(),'start_date':'2026-12-15','package_type':'single'}
         response=self.client.post('/add_schedule',data=data);self.assertEqual(response.status_code,409,response.text)
         self.assertNotIn('SECRET',response.text)
