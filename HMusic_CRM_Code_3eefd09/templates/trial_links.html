@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trial class schedule · H-Music &amp; Art</title><style>
+
+:root{
+  --ink:#1d1d1f; --ink2:#3a3a3c; --mute:#6e6e73; --faint:#a1a1a6;
+  --line:#e5e5ea; --bg:#f6f6f8; --card:#fff;
+  --brand:#7a2e6e; --brand-soft:#f6edf4;
+  --ok:#1f7a45; --ok-soft:#e8f5ec; --warn:#9a5b00; --warn-soft:#fdf3e1;
+  --bad:#b42318; --bad-soft:#fdecea; --info:#1d5fb8; --info-soft:#eaf1fb;
+  --blue:#0a84ff; --r:10px;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font:14px/1.45 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Helvetica,Arial,sans-serif;color:var(--ink);background:var(--bg)}
+button{font:inherit;cursor:pointer;color:inherit}
+.logo{font-size:11px;letter-spacing:.14em;color:var(--mute);font-weight:600;white-space:nowrap}
+.logo b{color:var(--brand)}
+.note{font-size:12px;color:var(--mute)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px}
+.card+.card{margin-top:14px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:#fff;color:var(--ink);padding:8px 13px;border-radius:8px;font-weight:500;font-size:13px}
+.btn:hover{border-color:#c7c7cc}
+.btn.pri{background:var(--brand);border-color:var(--brand);color:#fff}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.sm{padding:5px 10px;font-size:12px}
+.pg-h{display:flex;gap:9px;align-items:center;margin-bottom:10px}
+.pg-h .av{width:30px;height:30px;border-radius:8px;background:var(--brand);color:#fff;display:flex;align-items:center;justify-content:center;font-family:Georgia,serif;font-style:italic;font-weight:700}
+.pg-h b{font-size:13px;display:block;line-height:1.2}
+.pg-h span{font-size:11px;color:var(--mute)}
+.pg-t{font-size:17px;font-weight:700;margin:2px 0 2px;line-height:1.25}
+.q{font-weight:650;margin:14px 0 2px}
+.opt{display:flex;gap:10px;align-items:center;width:100%;text-align:left;border:1.5px solid var(--line);background:#fff;border-radius:12px;padding:10px 11px;margin-top:8px}
+.opt .bx{width:22px;height:22px;border-radius:6px;border:2px solid #c7c7cc;flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px;font-weight:700}
+.opt.radio .bx{border-radius:50%}
+.opt.on{border-color:var(--brand);background:#fffbfe}
+.opt.on .bx{background:var(--brand);border-color:var(--brand)}
+.opt.radio.on .bx{background:#fff;box-shadow:inset 0 0 0 4px var(--brand)}
+.opt .tt{font-weight:600;font-size:13.5px}
+.opt .dd{font-size:11.5px;color:var(--mute)}
+.opt.gone{opacity:.5;background:#f2f2f4;cursor:not-allowed}
+.opt.gone .tt{text-decoration:line-through}
+.opt.gone .tag{color:var(--bad);font-size:11px;font-weight:600}
+.opt.none{justify-content:center;font-weight:600;color:var(--ink2)}
+.opt.none.on{border-color:var(--ink);background:#f4f4f6;color:var(--ink)}
+.opt.none.on .bx{background:var(--ink);border-color:var(--ink)}
+.sum{margin-top:12px;font-size:12px;background:#f2f2f5;border-radius:10px;padding:8px 10px;color:var(--ink2)}
+.slot{display:grid;grid-template-columns:22px 1fr auto;gap:10px;padding:11px 12px;border:1px solid var(--line);border-radius:9px;align-items:start;background:#fff}
+.slot+.slot{margin-top:8px}
+.slot.sel{border-color:var(--brand);box-shadow:0 0 0 1px var(--brand) inset;background:#fffbfe}
+.slot.gone{background:#f6f6f7;opacity:.7}
+.slot input{margin-top:3px;accent-color:var(--brand);width:16px;height:16px}
+.slot .t{font-weight:600}
+.opt.fopt{padding:9px 11px;margin-top:6px}
+.opt .tt.big{font-size:15px;font-weight:700}
+.opt .tag{font-size:11px;font-weight:600;color:var(--bad)}
+main{max-width:520px;margin:auto;padding:20px 14px 60px}
+main.owner{max-width:920px}
+h1{font-size:23px}h2{font-size:17px}a{color:var(--brand)}
+input,select,textarea{font:inherit;padding:9px;max-width:100%;border:1px solid var(--line);border-radius:8px}
+input{accent-color:var(--brand)}
+textarea{width:100%}
+.opt:has(:checked),.slot:has(:checked){border-color:var(--brand);background:var(--brand-soft)}
+.opt input{width:20px;height:20px;flex:none}
+.btn{min-height:42px;margin:10px 0}
+main:not(.owner) .btn{width:100%;font-size:15px}
+summary{cursor:pointer;color:var(--brand);margin:12px 0}
+.warning{color:var(--bad)}
+</style></head>
+<body><main {% if owner %}class="owner"{% endif %}>
+<div class="pg-h"><div class="av">H</div><div><b>H-Music &amp; Art</b><span>Trial class schedule · Pacific time</span></div></div>
+{% if bootstrap %}
+<form method="post" id="open"><input type="hidden" name="token"></form>
+<p id="status">Opening your private link…</p>
+<script>
+const link = location.hash.slice(1);
+if(link){
+ const f=document.getElementById("open");
+ f.elements.token.value=link;
+ history.replaceState(null,"",location.pathname);
+ f.submit();
+}else document.getElementById("status").textContent="Open the complete link from H-Music.";
+</script>
+{% elif owner %}
+<a href="/inquiry/{{lead.id}}">← Intake #{{lead.id}}</a>
+<h1>{{lead.student_name}} · Request R{{lead.id}}</h1>
+<p>{{lead.instrument}} · {{lead.trial_duration}} · {{lead.trial_fee}} · {{lead.preferred_days}} {{lead.preferred_times}}</p>
+{% set stage=state.stage %}
+{% macro version() %}<input type="hidden" name="version" value="{{state.version}}">{% endmacro %}
+{% if preview %}
+<form class="card" method="post">{{version()}}
+<h2>Review before sending</h2>
+{% for m in preview %}
+<p><b>{{m.teacher or 'Student/Parent'}} · {{m.channel}} · {{m.destination}}</b></p>
+<div class="sum">Trial class schedule<br>{{m.body}}{% if m.ids %}<br>[Private link · 48 hours]{% endif %}</div>
+{% for n in m.ids %}<p>{{summary(state.slots[n])}}</p>{% endfor %}
+{% endfor %}
+{% for n in ids %}<input type="hidden" name="slot" value="{{n}}">{% endfor %}
+{% if ready %}<label><input type="checkbox" name="approved" value="yes" required> I verified the recipients and authorize these messages.</label>
+<button class="btn pri" name="op" value="send">Send to {{'Teachers' if stage=='scan' else 'Student/Parent' if stage=='teachers' else 'Parent & teachers'}}</button>
+{% else %}<p class="warning">Delivery disabled or configuration incomplete.</p>{% endif %}
+<a href="/trial-links/{{lead.id}}">Back</a></form>
+{% else %}
+{% if stage in ['new','scan'] %}
+<form class="card" method="post">{{version()}}
+<h2>Scan available times</h2>
+<div class="row"><label>From <input type="date" required name="start" value="{{today}}"></label>
+<label>Through <input type="date" name="end" value="{{today}}"></label>
+<select required name="course">{% for t in courses if t.duration|string == (lead.trial_duration or '').split()|first %}<option value="{{t.id}}">{{t.name}} · {{t.duration}} min</option>{% endfor %}</select></div>
+<p>Use <a href="/studio-enrollment">saved working hours</a> or verify a one-day window below.</p>
+<details open><summary>Teacher hours and campus</summary>
+<div class="row">{% for t in teachers %}<label><input type="checkbox" name="teacher" value="{{t.teacher_name}}" {% if not t.phone %}disabled{% endif %}>{{t.teacher_name}} {{'' if t.phone else '(no phone)'}}</label>{% endfor %}</div>
+<p class="row"><input type="time" name="from" value="15:00"> to <input type="time" name="until" value="18:00">
+<select name="room">{% for r in rooms %}<option value="{{r.id}}">{{r.location_name}} · {{r.room_name}}</option>{% endfor %}</select></p>
+<label><input type="checkbox" name="verified" value="yes"> I verified these working hours on the From date (up to 6 teachers).</label>
+<p>Or ask about an extension · subject to teacher approval</p>
+<label><input type="checkbox" name="extension" value="yes"> Ask only about a 30-minute trial immediately after an existing lesson at the end of allocated hours in the same room. Repeat the search weekly through the end date.</label>
+<p><label>Instrument <input name="subject" maxlength="32" placeholder="Instrument only"></label></p></details>
+<button class="btn pri" name="op" value="scan">Scan times</button>
+{% if stage=='scan' and not state.slots %}No matches. Check hours, duration, campus address, leave and conflicts.{% endif %}
+</form>
+{% endif %}
+{% if state.delivery %}<p>{% for m in state.delivery.values() %}{{m.name}} · {{m.status}} &nbsp; {% endfor %}</p>{% endif %}
+<form class="card" method="post">{{version()}}
+{% if stage in ['scan','teachers','parent','other','selected'] %}
+{% for a in state.invites %}
+<h2>{{a.teacher or 'Parent'}} · {{ {'submit':'Replied','other':'Requested another time','decline':'Declined'}.get(a.response,'Awaiting reply') }}</h2>
+{% if a.note %}<p>{{a.note}}</p>{% endif %}
+{% for n in a.answer %}
+{% if stage=='teachers' %}<label class="slot {{'gone' if n not in valid}}"><input type="checkbox" name="slot" value="{{n}}" {{'disabled' if n not in valid}}><span>{{summary(state.slots[n])}}</span>{{'Taken' if n not in valid}}</label>
+{% else %}<p>{{summary(state.slots[n])}}</p>{% endif %}
+{% endfor %}{% endfor %}
+{% if stage=='scan' %}
+{% for s in state.slots %}{% if loop.changed(s.teacher) %}<h2>{{s.teacher}}</h2>{% endif %}
+<label class="slot {{'gone' if loop.index0 not in valid}}"><input type="checkbox" name="slot" value="{{loop.index0}}" {{'disabled' if loop.index0 not in valid}}><span>{{summary(s)}} {{'· Extension request' if s.extension}}</span>{{'Taken' if loop.index0 not in valid}}</label>
+{% endfor %}
+{% endif %}
+{% if stage in ['scan','teachers'] and valid %}<button class="btn pri" name="op" value="preview">Preview {{'teacher SMS' if stage=='scan' else 'parent invitation'}}</button>{% endif %}
+{% if stage=='selected' %}<h2>Parent chose</h2><p>{{summary(state.slots[state.choice])}}</p>
+{% if state.choice in valid %}<button class="btn pri" name="op" value="confirm">Confirm &amp; Add to Schedule</button>{% else %}<p class="warning">Time unavailable. Request new times.</p>{% endif %}
+{% endif %}
+{% elif stage in ['booked','notified'] %}<h2>Scheduled · #{{state.schedule}}</h2>{{summary(state.slots[state.choice])}}
+{% if stage=='booked' %}<p><button class="btn pri" name="op" value="preview">Preview confirmations and releases</button></p>{% endif %}
+{% else %}No messages sent.{% endif %}
+</form>
+{% if stage in ['teachers','parent','selected','other'] %}
+<details><summary>Close this round</summary><form method="post">{{version()}}<button class="btn" name="op" value="reset">Invalidate all links &amp; start again</button></form></details>
+{% endif %}
+{% endif %}
+{% elif done %}
+<section class="card"><h1>Thank you!</h1>
+{% for line in selected %}<p>{{line}}</p>{% endfor %}
+{{'This request is closed.' if booked else 'Your reply was received. Please wait for H-Music to confirm.'}}</section>
+{% else %}
+<form method="post" class="card"><input type="hidden" name="token" value="{{token}}">
+{% if review %}
+<h1>Review your selection</h1><input type="hidden" name="reviewed" value="{{reviewed}}">
+{% for n in ids %}<input type="hidden" name="slot" value="{{n}}"><div class="sum">{{summary(slots[n])}}</div>{% endfor %}
+<p>This is a request. H-Music will confirm your booking separately.</p>
+<button class="btn pri" name="action" value="submit">Submit selection</button>
+<button class="btn" name="action" value="change">Change {{'times' if teacher else 'time or teacher'}}</button>
+{% else %}
+<h1>{{'Which times can you teach?' if teacher else 'Choose a time and teacher'}}</h1>
+{% if teacher and slots[choices[0]].extension %}<p>{{slots[choices[0]].subject}} · One-time extension request, pending your approval.</p>{% endif %}
+<p>{{'Select all that work.' if teacher else 'Choose one trial class.'}}</p>
+{% for n in choices %}{% set s=slots[n] %}
+{% if loop.changed(s.date) %}<div class="q">{{s.date}}</div>{% endif %}
+<label class="opt fopt {{'gone' if n not in valid}}">
+<input name="slot" type="{{'checkbox' if teacher else 'radio'}}" data-day="{{s.date}}" value="{{n}}" {{'disabled' if n not in valid}} {{'checked' if n in ids and n in valid}}>
+<span><span class="tt big">{{s.time}} · with {{s.teacher}}</span><br>
+{{s.location}} · {{s.classroom}} · {{s.duration}} min · {{s.fee}}<br><span class="dd">{{s.address}}</span>
+{% if n not in valid %}<span class="tag">Taken</span>{% endif %}</span></label>
+{% endfor %}
+<div class="sum" id="summary"></div>
+<button class="btn pri" id="review" name="action" value="review">Review selection</button>
+{% if teacher %}<button class="btn" name="action" value="decline">None of these work</button>{% endif %}
+<details><summary>{{'Suggest another time' if teacher else 'None work · Request other times'}}</summary>
+<textarea name="note" maxlength="350" placeholder="Preferred dates and times (Pacific time)"></textarea>
+<button class="btn" name="action" value="other">Send request</button></details>
+<script>
+function update(){
+ const picked=Array.from(document.querySelectorAll('input[name=slot]:checked'));
+ document.getElementById('review').disabled=!picked.length;
+ document.getElementById('summary').textContent=picked.length?'Selected · '+picked.map(el=>el.dataset.day+' '+el.closest('label').innerText).join(' · '):'No time selected';
+}
+document.addEventListener('change',update);update();
+</script>
+{% endif %}
+</form>
+{% endif %}
+</main></body></html>

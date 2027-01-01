@@ -40614,6 +40614,12 @@ def v35_insert_trial_lead(data, public=False):
     except Exception:
         pass
 
+    if os.getenv("HMUSIC_TRIAL_LINKS", "1") == "1":
+        try:
+            app.extensions["trial_links"].intake(inquiry_id)
+        except Exception:
+            app.logger.warning("Trial intake event needs review")
+
     return inquiry_id
 
 
@@ -42094,6 +42100,7 @@ def inquiry_detail(inquiry_id):
             <div>
                 <h1>{v35_safe(inquiry['student_name'], 'New Student Lead')}</h1>
                 <p>New Student Intake #{inquiry_id}</p>
+                {f'<a class="btn" href="/trial-links/{inquiry_id}">Find trial times · SMS</a>' if os.getenv("HMUSIC_TRIAL_LINKS", "1") == "1" else ""}
             </div>
             <div class="top-actions">
                 <a class="btn secondary" href="/owner_dashboard">Back to Manager Home</a>
@@ -49740,6 +49747,8 @@ def owner_backup_download(filename):
 
 @app.before_request
 def prepare_database_for_request():
+    if request.endpoint == "trial_links.invite":
+        return
     # Service reads must not trigger migrations, reminders, or backups.
     if request.endpoint == "studio_agent_readonly.snapshot" or request.blueprint == "studio_operations":
         return
@@ -50956,6 +50965,8 @@ def hmusic_email_reply_api():
 
 @app.before_request
 def hmusic_start_email_reply_sync():
+    if request.endpoint == "trial_links.invite":
+        return
     if session.get("user_role") in {"owner", "parent", "teacher"} and request.path != "/owner_sync_email_replies":
         from email_reply_sync import start_worker
         start_worker(hmusic_email_reply_api())
@@ -51061,6 +51072,8 @@ from studio_operations import register_operations
 register_operations(app, lambda: sqlite3.connect("hmusic.db"), globals())
 from trial_enrollment import register_trial_enrollment
 register_trial_enrollment(app, app.extensions["studio_operations"], globals())
+from trial_links import register_trial_links
+register_trial_links(app, app.extensions["trial_enrollment"], globals())
 
 
 from calendar_sms import register_calendar_sms
