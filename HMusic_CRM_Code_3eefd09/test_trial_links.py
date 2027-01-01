@@ -336,6 +336,9 @@ class LinkTests(unittest.TestCase):
         for day in (first,last):
             self.sql(f"""INSERT INTO schedule(teacher,lesson_date,lesson_time,duration,room_id,status,location_id)
                           VALUES('Yidan Sun','{day}','18:45',45,1,'scheduled',1);""")
+        self.sql("UPDATE schedule SET schedule_type='weekly',enrollment_id=8,student_name='Another student',is_group=0")
+        with self.client.session_transaction() as sess:
+            sess.update(user_role='owner',username='Manager')
         self.owner('scan',start=str(first),end=str(last),teacher=['Yidan Sun'],extension='yes',
                    subject='Violin',course=1,room=1,until='20:00',**{'from':'19:30'})
         self.send([0,1])
@@ -345,7 +348,77 @@ class LinkTests(unittest.TestCase):
         self.assertEqual(len(PATTERN.findall('1/7 6:45pm or 1/14 6:45pm at 951')),2)
         html=self.client.get(self.path).text
         self.assertIn(note,html)
+        self.assertEqual(html.count('name="ignore"'),2)
+        self.assertNotIn('Another student',html)
+        self.assertNotIn('name="ignore" checked',html)
         self.assertEqual(html.count('Teacher busy or held · 18:45–19:30'),2)
         self.assertIn('Campus and room unverified',html)
         self.assertNotIn('Approve &amp; Send to Parent',html)
         self.email.assert_not_called()
+
+    def stale_lesson(self):
+        item = self.alternative()
+        self.sql(f"""INSERT INTO schedule(id,student_name,teacher,lesson_date,lesson_time,duration,room_id,
+                  location_id,classroom,location,status,schedule_type,enrollment_id,is_group)
+                  VALUES(77,'Private Name','Other','{self.day}','11:00',45,1,1,'A','Center','scheduled','weekly',3,0);""")
+        with self.client.session_transaction() as sess:
+            sess.update(user_role='owner',username='Reviewer')
+        html=self.client.get(self.path).text
+        # The free text has no date, so first complete the proposed slot.
+        self.owner('check',**item)
+        html=self.client.get(self.path).text
+        self.assertNotIn('Private Name',html)
+        self.assertIn('Ignore conflict',html)
+        token=re.search('name="ignore" value="([a-f0-9]+)"',html)[1]
+        return dict(item,ignore=token,reason='Teacher verified stale lesson')
+
+    def test_exception_end_to_end(self):
+        item=self.stale_lesson()
+        self.owner('check',**item)
+        self.assertIn('lesson #77',self.send([4]))
+        p=self.email.call_args.args[-1].split('#')[1]
+        public=self.reply(p)
+        for phrase in ['Reviewer','Private Name','Teacher verified','lesson #77',item['ignore']]:
+            self.assertNotIn(phrase,public)
+        self.reviewed(p,4)
+        self.assertIn('name="reconfirm"',self.client.get(self.path).text)
+        self.owner('confirm',409)
+        self.owner('confirm',reconfirm=item['ignore'])
+        self.owner('confirm',409,reconfirm=item['ignore'])
+        audit=self.state()['slots'][4]['exception']
+        self.assertEqual(audit['actor'],'Reviewer')
+        self.assertEqual(audit['confirmed_by'],'Reviewer')
+        c=self.connect()
+        self.assertEqual(c.execute('SELECT status FROM schedule WHERE id=77').fetchone()[0],'scheduled')
+        self.assertEqual(c.execute('SELECT count(*) FROM schedule').fetchone()[0],2)
+        c.close()
+
+    def test_exception_is_scoped_and_revoked(self):
+        item=self.stale_lesson()
+        for override in [dict(reason=''),dict(time='11:15'),dict(room='2'),dict(verified='')]:
+            self.owner('check',409,**dict(item,**override))
+        with self.client.session_transaction() as sess:
+            sess['user_role']='teacher'
+        self.owner('check',409,**item)
+        with self.client.session_transaction() as sess:
+            sess['user_role']='owner'
+        self.owner('check',**item)
+        self.owner('preview',200,slot=4)
+        self.sql("UPDATE schedule SET duration=35 WHERE id=77")
+        self.owner('send',409,slot=4,approved='yes')
+        self.owner('check',409,**item)
+        self.email.assert_not_called()
+
+    def test_exception_never_clears_another_block(self):
+        item=self.stale_lesson()
+        self.owner('check',**item)
+        for insert,table in [
+            (f"INSERT INTO event_room_bookings VALUES(77,'{self.day}','11:00','12:00','Center','approved')",'event_room_bookings'),
+            (f"INSERT INTO teacher_time_off_requests VALUES(1,'Other','{self.day}','{self.day}',NULL,NULL,1,'pending')",'teacher_time_off_requests'),
+            (f"INSERT INTO schedule(id,lesson_date,lesson_time,duration,room_id,status) VALUES(78,'{self.day}','11:00',30,1,'hold')",'schedule')]:
+            self.sql(insert+';')
+            self.owner('preview',409,slot=4)
+            self.sql(f"DELETE FROM {table} WHERE id<>77 OR '{table}'<>'schedule';")
+        self.sql("UPDATE schedule SET schedule_type='trial' WHERE id=77")
+        self.assertNotIn('name="ignore"',self.client.get(self.path).text)
+        self.owner('preview',409,slot=4)
