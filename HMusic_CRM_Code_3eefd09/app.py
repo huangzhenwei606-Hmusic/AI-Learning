@@ -39131,6 +39131,11 @@ def owner_dashboard():
 @app.route("/owner_login", methods=["GET", "POST"])
 def owner_login():
     ensure_teacher_management_schema()
+    # Never accept an arbitrary return URL. Rebuild only this local GET route.
+    trial = request.args.get("trial", "")
+    if not re.fullmatch(r"[1-9][0-9]{0,17}", trial):
+        trial = ""
+    login_path = f"/owner_login?trial={trial}" if trial else "/owner_login"
 
     if request.method == "POST":
         username = request.form.get("username")
@@ -39158,21 +39163,25 @@ def owner_login():
             session["username"] = user[1]
             session["display_name"] = user[3]
             session["must_change_password"] = bool(user[6])
+            if user[6] and trial:
+                session["pending_trial_id"] = trial
             if user[6]:
                 return redirect("/change_owner_password")
-            return redirect("/executive_dashboard")
+            return redirect(f"/trial-links/{trial}" if trial else "/executive_dashboard")
 
         conn.close()
-        return """
+        return f"""
         <h2>Login Failed</h2>
         <p>Please check your username and password.</p>
-        <a href="/owner_login">Try Again</a>
+        <a href="{login_path}">Try Again</a>
         """
 
-    return """
+    return f"""
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <h1>Manager Login</h1>
+    {'<p>Sign in as a manager to return to the trial request.</p>' if trial else ''}
 
-    <form method="POST">
+    <form method="POST" action="{login_path}">
         Username:<br>
         <input name="username"><br><br>
 
@@ -39319,6 +39328,9 @@ def change_owner_password():
         conn.commit()
         conn.close()
         session["must_change_password"] = False
+        trial = session.pop("pending_trial_id", "")
+        if re.fullmatch(r"[1-9][0-9]{0,17}", trial):
+            return redirect(f"/trial-links/{trial}")
         return redirect("/executive_dashboard")
 
     return password_change_page("Change Manager Password", "/change_owner_password", "/executive_dashboard")

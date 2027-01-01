@@ -165,7 +165,17 @@ class LinkTests(unittest.TestCase):
 
     def test_guards(self):
         with patch.dict(self.links.api, require_owner=lambda: False):
-            self.assertEqual(self.client.get(self.path).status_code,403)
+            result = self.client.get(self.path + "?next=//outside.invalid")
+            self.assertEqual(result.location, "/owner_login?trial=1")
+            self.assertEqual(self.client.post(self.path).status_code, 403)
+            for key, value in (("user_role","teacher"), ("user_role","parent"),
+                               ("user_role","director"), ("teacher_name","Demo"), ("parent_id",1)):
+                with self.client.session_transaction() as sess:
+                    sess.clear()
+                    sess[key] = value
+                self.assertEqual(self.client.get(self.path).status_code, 403)
+            with self.client.session_transaction() as sess:
+                sess.clear()
         self.assertEqual(self.client.get('/trial-invite').status_code,200)
         self.owner('scan',start=self.day,end=self.day,course='1')
         self.assertEqual(len(self.state()['slots']),6)
@@ -269,3 +279,73 @@ class LinkTests(unittest.TestCase):
             self.assertEqual(webhook_headers(url), {"Authorization": "Bearer dummy"})
             os.environ["HMUSIC_TRIAL_WEBHOOK_AUTH"] = "auto"
             self.assertIsNone(webhook_headers(url))
+
+    def alternative(self):
+        from datetime import date
+        a, _ = self.invite()
+        self.reply(a,'other',note='Could do 11:00 instead')
+        self.sql(f"""CREATE TABLE owner_room_allocations(weekday INTEGER,teacher TEXT,room_id INTEGER,
+                 start_time TEXT,end_time TEXT);
+                 INSERT INTO owner_room_allocations VALUES({date.fromisoformat(self.day).weekday()},'Other',1,'09:00','12:00');""")
+        return dict(invite=0,index=0,date=self.day,time='11:00',room='1',verified='yes')
+
+    def test_review_alternative_email_and_confirm(self):
+        item = self.alternative()
+        self.owner('check',**item)
+        html = self.client.get(self.path,headers={'User-Agent':'Mobile Safari'}).text
+        self.assertIn('Approve &amp; Send to Parent',html)
+        self.assertIn('Could do 11:00 instead',html)
+        self.assertIn('Available · Select below',html)
+        self.assertIn('viewport',html)
+        self.email.assert_not_called()
+        self.send([4])
+        self.assertEqual(self.email.call_count,1)
+        self.reviewed(self.email.call_args.args[-1].split('#')[1],4)
+        self.owner('confirm')
+        self.assertEqual(self.state()['stage'],'booked')
+        self.assertEqual(self.state()['invites'][0]['response'],'other')
+        self.assertEqual(self.email.call_count,1)
+
+    def test_alternative_expiry_reset_and_race(self):
+        item = self.alternative()
+        self.owner('check',**{**item,'verified':''})
+        self.owner('preview',409,slot=4)
+        self.owner('check',**item)
+        self.owner('preview',200,slot=4)
+        self.sql(f"""INSERT INTO schedule(lesson_date,lesson_time,duration,room_id,status)
+                     VALUES('{self.day}','11:00',30,1,'hold');""")
+        self.owner('send',409,slot=4,approved='yes')
+        with patch('trial_links.time.time',return_value=time.time()+200000):
+            self.owner('check',409,**item)
+        old = self.state()['version']
+        self.owner('reset')
+        self.owner('check',409,version=old,**item)
+        self.assertIn('Could do 11:00 instead',self.client.get(self.path).text)
+        self.assertEqual(len(self.state()['history']),1)
+        self.email.assert_not_called()
+
+    def test_two_busy_thursdays_ambiguous_campus(self):
+        from datetime import date,timedelta
+        first = date.fromisoformat(self.day)
+        first += timedelta(days=(3-first.weekday())%7)
+        last = first + timedelta(days=7)
+        self.sql("UPDATE teachers SET teacher_name='Yidan Sun' WHERE teacher_name='Other'")
+        self.sql("""CREATE TABLE owner_room_allocations(weekday INTEGER,teacher TEXT,room_id INTEGER,
+                    start_time TEXT,end_time TEXT);
+                    INSERT INTO owner_room_allocations VALUES(3,'Yidan Sun',1,'16:15','19:30');""")
+        for day in (first,last):
+            self.sql(f"""INSERT INTO schedule(teacher,lesson_date,lesson_time,duration,room_id,status,location_id)
+                          VALUES('Yidan Sun','{day}','18:45',45,1,'scheduled',1);""")
+        self.owner('scan',start=str(first),end=str(last),teacher=['Yidan Sun'],extension='yes',
+                   subject='Violin',course=1,room=1,until='20:00',**{'from':'19:30'})
+        self.send([0,1])
+        note = f'{first.month}/{first.day} 6:45pm or {last.month}/{last.day} 6:45pm at 951'
+        self.reply(self.sms.call_args.args[-1].split('#')[1],'other',note=note)
+        from trial_alternatives import PATTERN
+        self.assertEqual(len(PATTERN.findall('1/7 6:45pm or 1/14 6:45pm at 951')),2)
+        html=self.client.get(self.path).text
+        self.assertIn(note,html)
+        self.assertEqual(html.count('Teacher busy or held · 18:45–19:30'),2)
+        self.assertIn('Campus and room unverified',html)
+        self.assertNotIn('Approve &amp; Send to Parent',html)
+        self.email.assert_not_called()

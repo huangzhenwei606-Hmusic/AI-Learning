@@ -1,0 +1,41 @@
+{% macro editor(pos,index,x) %}
+<form method="post" class="proposal">
+<input type="hidden" name="version" value="{{state.version}}">
+<input type="hidden" name="invite" value="{{pos}}">
+<input type="hidden" name="index" value="{{index}}">
+<div class="row">
+<label>Date · year required<input type="date" name="date" value="{{x.date}}" required></label>
+<label>Pacific time<input type="time" name="time" value="{{x.time}}" required></label>
+</div>
+<label>Campus and room
+<select name="room" required>
+<option value="">Choose a verified location</option>
+{% for r in rooms %}<option value="{{r.id}}" {{'selected' if x.room|string==r.id|string}}>{{r.location_name}} · {{r.room_name}}</option>{% endfor %}
+</select></label>
+<label><input type="checkbox" name="extension" value="yes" {{'checked' if x.extension}}> Teacher agreed to extend allocated hours immediately after a lesson in this room</label>
+<label><input type="checkbox" name="verified" value="yes"> I confirmed this date, time, duration and room with the teacher.</label>
+<button class="btn" name="op" value="check">Check availability &amp; save</button>
+</form>
+{% endmacro %}
+{% for pos,a,checks,current in alternatives %}
+<section class="card">
+<h2>{{a.teacher}} · Review alternatives</h2>
+<div class="sum" style="white-space:pre-wrap">{{a.note}}</div>
+<p>Drafts use matching invitation dates for missing years. Verify each proposal. No room is assumed.</p>
+{% for x,errors in checks %}
+<div class="proposal-check">
+<b>{{x.date or 'Date needed'}} · {{x.time or 'Time needed'}} PT · {{state.slots[a.ids[0]].duration}} min</b>
+{% for error in errors %}<p class="warning">{{error}}</p>{% endfor %}
+{% if not errors and x.slot is defined and x.slot in valid %}<p>Available · Select below to review delivery.</p>
+{% elif not errors %}<p>Verify and save again before sending.</p>{% endif %}
+{% if current %}{{editor(pos,loop.index0,x)}}{% endif %}
+</div>
+{% endfor %}
+{% if current and checks|length < 12 %}<details><summary>Add another proposal</summary>{{editor(pos,checks|length,blank())}}</details>{% endif %}
+</section>
+{% endfor %}
+{% if state.history %}<details class="card"><summary>Closed rounds ({{state.history|length}})</summary>
+{% for past in state.history %}<h3>Round {{loop.index}}</h3>
+{% for a in past.invites %}<p>{{a.teacher or 'Parent'}} · {{a.response or 'No reply'}} · {{a.note}}</p>
+{% for n in a.ids %}<p>{{summary(past.slots[n])}}</p>{% endfor %}
+{% endfor %}{% endfor %}</details>{% endif %}
