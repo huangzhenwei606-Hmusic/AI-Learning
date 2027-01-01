@@ -1,4 +1,4 @@
-{% macro editor(pos,index,x) %}
+{% macro editor(pos,index,x,conflict=none) %}
 <form method="post" class="proposal">
 <input type="hidden" name="version" value="{{state.version}}">
 <input type="hidden" name="invite" value="{{pos}}">
@@ -14,6 +14,15 @@
 </select></label>
 <label><input type="checkbox" name="extension" value="yes" {{'checked' if x.extension}}> Teacher agreed to extend allocated hours immediately after a lesson in this room</label>
 <label><input type="checkbox" name="verified" value="yes"> I confirmed this date, time, duration and room with the teacher.</label>
+{% if conflict %}
+<fieldset class="conflict">
+<legend>Existing lesson #{{conflict.lesson}}</legend>
+<p>{{conflict.date}} · {{conflict.at}} PT · {{conflict.duration}} min</p>
+<p>Applies only to the trial at {{conflict.time}} PT in {{conflict.campus}} · {{conflict.room}}. For a different room, check availability first.</p>
+<label><input type="checkbox" name="ignore" value="{{conflict.token}}"> Ignore conflict · I confirmed with the teacher that this lesson is out of date. The original schedule will remain unchanged.</label>
+<label>Reason for exception<textarea name="reason" maxlength="350" placeholder="Required when ignoring this conflict"></textarea></label>
+</fieldset>
+{% endif %}
 <button class="btn" name="op" value="check">Check availability &amp; save</button>
 </form>
 {% endmacro %}
@@ -22,13 +31,13 @@
 <h2>{{a.teacher}} · Review alternatives</h2>
 <div class="sum" style="white-space:pre-wrap">{{a.note}}</div>
 <p>Drafts use matching invitation dates for missing years. Verify each proposal. No room is assumed.</p>
-{% for x,errors in checks %}
+{% for x,errors,conflict in checks %}
 <div class="proposal-check">
 <b>{{x.date or 'Date needed'}} · {{x.time or 'Time needed'}} PT · {{state.slots[a.ids[0]].duration}} min</b>
 {% for error in errors %}<p class="warning">{{error}}</p>{% endfor %}
 {% if not errors and x.slot is defined and x.slot in valid %}<p>Available · Select below to review delivery.</p>
 {% elif not errors %}<p>Verify and save again before sending.</p>{% endif %}
-{% if current %}{{editor(pos,loop.index0,x)}}{% endif %}
+{% if current %}{{editor(pos,loop.index0,x,conflict)}}{% endif %}
 </div>
 {% endfor %}
 {% if current and checks|length < 12 %}<details><summary>Add another proposal</summary>{{editor(pos,checks|length,blank())}}</details>{% endif %}

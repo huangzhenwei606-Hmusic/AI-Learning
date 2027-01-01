@@ -15,6 +15,7 @@ from flask import Blueprint, abort, redirect, render_template, request, session
 from studio_operations import CANCELLED, LA, checked_date, fingerprint, minutes, pack, record, stamp
 from trial_eligibility import private_trial_block_reason
 from trial_enrollment import lock, local
+from trial_conflicts import candidate, excluded_lesson, manager
 from trial_alternatives import approved, drafts, blank, inspect_slot, save_item, live
 from studio_operations import conflict_check
 from teacher_room_booking import occupancy
@@ -164,12 +165,14 @@ class Links:
                     AND (stage<>'draft' OR trial_schedule_id IS NOT NULL)""", (i,)))
 
     def details(self, c, s):
+        ignored = excluded_lesson(c, s)
         if "hours" in s:
             start, stop = s["hours"]
             if (not start <= minutes(s["time"]) <= stop - s["duration"]
                     or local(s["date"] + "T" + s["time"]) <= datetime.now(LA)):
                 raise ValueError("Time has passed")
-            conflict_check(c, s, s["date"], s["time"])
+            # conflict_check uses id to exclude one existing lesson on edits.
+            conflict_check(c, dict(s, id=ignored or -1), s["date"], s["time"])
         else:
             self.j.check_trial(c, s)
         room = record(c, """SELECT r.id AS room_id,l.id AS location_id,l.address
@@ -186,7 +189,8 @@ class Links:
             raise ValueError
         room_key = dict(id=room["room_id"], location_id=room["location_id"],
                         room_name=s["classroom"], location_name=s["location"])
-        if occupancy(c.cursor(), room_key, s["date"], s["time"], s["duration"], table_exists):
+        overlaps = occupancy(c.cursor(), room_key, s["date"], s["time"], s["duration"], table_exists)
+        if any(x["kind"] != "lesson" or x["id"] != ignored for x in overlaps):
             raise ValueError("Room occupied or blocked")
         if not record(c, "SELECT teacher_name FROM teachers WHERE teacher_name=? AND COALESCE(active,1)=1",
                       (s["teacher"],)):
@@ -224,7 +228,7 @@ class Links:
                 AND LOWER(TRIM(gt.teacher_name))=LOWER(TRIM(?))""", (s["date"], s["teacher"])).fetchall()}
         adjacent = False
         for other in rows(c, "SELECT * FROM schedule WHERE lesson_date=?", (s["date"],)):
-            if str(other["status"]).lower() in CANCELLED:
+            if other["id"] == ignored or str(other["status"]).lower() in CANCELLED:
                 continue
             same_room = other["room_id"] == room["room_id"]
             teacher = (other["id"] in co_taught or
@@ -495,7 +499,12 @@ def register_trial_links(app, journey, api):
                             and service.available(c,state,state["choice"]))
                     require(service.recipient(c, lead, None) and
                             fingerprint(service.recipient(c, lead, None)) == state["invites"][-1]["recipient"])
-                    sid = service.book(c, lead, state["slots"][state["choice"]])
+                    choice = state["slots"][state["choice"]]
+                    if choice.get("exception"):
+                        exc = choice["exception"]
+                        require(manager() and form.get("reconfirm") == exc["token"])
+                        exc.update(confirmed_by=manager(), confirmed_at=stamp())
+                    sid = service.book(c, lead, choice)
                     state.update(stage="booked", schedule=sid, due=0,
                                  lesson_version=fingerprint(record(c, "SELECT * FROM schedule WHERE id=?", (sid,))))
                     service.save(c, i, state)
@@ -518,7 +527,7 @@ def register_trial_links(app, journey, api):
                 for pos, a in enumerate(state["invites"]):
                     if a["teacher"] and a.get("response") == "other":
                         items = drafts(state,a)
-                        checks = [(x,inspect_slot(service,c,state,a,x)[1]) for x in items]
+                        checks = [(x, inspect_slot(service,c,state,a,x)[1], candidate(c,state,a,x)) for x in items]
                         alternatives.append((pos,a,checks,live(c,a)))
             return render_template("trial_links.html", alternatives=alternatives, approved=approved,
                 blank=blank, owner=True, lead=lead, state=state, valid=valid,

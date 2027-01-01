@@ -72,6 +72,7 @@ summary{cursor:pointer;color:var(--brand);margin:12px 0}
 .proposal-check{padding:14px 0;border-bottom:1px solid var(--line)}
 .proposal-check p{margin:5px 0}.card{overflow-wrap:anywhere;min-width:0}
 @media(max-width:500px){.proposal .row{display:block}.proposal .btn,.owner .btn.pri{width:100%;white-space:normal}}
+.conflict{background:#fff6e7;border:1px solid #c78732;color:#713e07;padding:12px;margin:12px 0;border-radius:10px;min-width:0;overflow-wrap:anywhere}.conflict input{width:18px;height:18px;vertical-align:middle}
 </style></head>
 <body><main {% if owner %}class="owner"{% endif %}>
 <div class="pg-h"><div class="av">H</div><div><b>H-Music &amp; Art</b><span>Trial class schedule · Pacific time</span></div></div>
@@ -92,6 +93,16 @@ if(link){
 <h1>{{lead.student_name}} · Request R{{lead.id}}</h1>
 <p>{{lead.instrument}} · {{lead.trial_duration}} · {{lead.trial_fee}} · {{lead.preferred_days}} {{lead.preferred_times}}</p>
 {% set stage=state.stage %}
+{% macro warning(s,final=false) %}
+{% if s.exception %}{% set e=s.exception %}
+<div class="conflict"><b>Conflict exception · lesson #{{e.lesson}} remains on the calendar</b>
+<p>{{e.date}} · {{e.at}} PT · {{e.duration}} min · {{e.teacher}}</p>
+<p>{{e.actor}} · {{e.approved_at}} · {{e.reason}}</p>
+{% if final %}<label><input type="checkbox" name="reconfirm" value="{{e.token}}" required> I rechecked this conflict with the teacher. Book the trial without changing lesson #{{e.lesson}}.</label>{% endif %}
+{% if e.confirmed_by %}<p>Reconfirmed by {{e.confirmed_by}} · {{e.confirmed_at}}</p>{% endif %}
+</div>
+{% endif %}
+{% endmacro %}
 {% macro version() %}<input type="hidden" name="version" value="{{state.version}}">{% endmacro %}
 {% if preview %}
 <form class="card" method="post">{{version()}}
@@ -99,7 +110,7 @@ if(link){
 {% for m in preview %}
 <p><b>{{m.teacher or 'Student/Parent'}} · {{m.channel}} · {{m.destination}}</b></p>
 <div class="sum">Trial class schedule<br>{{m.body}}{% if m.ids %}<br>[Private link · 48 hours]{% endif %}</div>
-{% for n in m.ids %}<p>{{summary(state.slots[n])}}</p>{% endfor %}
+{% for n in m.ids %}{{warning(state.slots[n])}}<p>{{summary(state.slots[n])}}</p>{% endfor %}
 {% endfor %}
 {% for n in ids %}<input type="hidden" name="slot" value="{{n}}">{% endfor %}
 {% if ready %}<label><input type="checkbox" name="approved" value="yes" required> I verified the recipients and authorize these messages.</label>
@@ -134,6 +145,7 @@ if(link){
 <h2>{{a.teacher or 'Parent'}} · {{ {'submit':'Replied','other':'Requested another time','decline':'Declined'}.get(a.response,'Awaiting reply') }}</h2>
 {% if a.note %}<p>{{a.note}}</p>{% endif %}
 {% for n in approved(a) %}
+{% if a.teacher %}{{warning(state.slots[n])}}{% endif %}
 {% if stage=='teachers' %}<label class="slot {{'gone' if n not in valid}}"><input type="checkbox" name="slot" value="{{n}}" {{'disabled' if n not in valid}}><span>{{summary(state.slots[n])}}</span>{{'Taken' if n not in valid}}</label>
 {% else %}<p>{{summary(state.slots[n])}}</p>{% endif %}
 {% endfor %}{% endfor %}
@@ -144,9 +156,9 @@ if(link){
 {% endif %}
 {% if stage in ['scan','teachers'] and valid %}<button class="btn pri" name="op" value="preview">{{'Preview teacher SMS' if stage=='scan' else 'Approve & Send to Parent · Preview'}}</button>{% endif %}
 {% if stage=='selected' %}<h2>Parent chose</h2><p>{{summary(state.slots[state.choice])}}</p>
-{% if state.choice in valid %}<button class="btn pri" name="op" value="confirm">Confirm Booking &amp; Add to Schedule</button>{% else %}<p class="warning">Time unavailable. Request new times.</p>{% endif %}
+{% if state.choice in valid %}{{warning(state.slots[state.choice],true)}}<button class="btn pri" name="op" value="confirm">Confirm Booking &amp; Add to Schedule</button>{% else %}<p class="warning">Time unavailable. Request new times.</p>{% endif %}
 {% endif %}
-{% elif stage in ['booked','notified'] %}<h2>Scheduled · #{{state.schedule}}</h2>{{summary(state.slots[state.choice])}}
+{% elif stage in ['booked','notified'] %}<h2>Scheduled · #{{state.schedule}}</h2>{{warning(state.slots[state.choice])}}{{summary(state.slots[state.choice])}}
 {% if stage=='booked' %}<p><button class="btn pri" name="op" value="preview">Preview confirmations and releases</button></p>{% endif %}
 {% else %}No messages sent.{% endif %}
 </form>

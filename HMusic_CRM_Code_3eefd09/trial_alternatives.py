@@ -1,5 +1,6 @@
 """Manager-only interpretation of teacher notes. Never infer a room from text."""
 import re
+from trial_conflicts import authorize
 import time
 from datetime import date
 from studio_operations import CANCELLED, checked_date, minutes, record, fingerprint, stamp
@@ -56,9 +57,9 @@ def inspect_slot(service, c, state, a, item):
     end = start + base["duration"]
     if end > 1440:
         return None, errors + ["Time crosses midnight"]
-    for at, duration, status in c.execute("""SELECT lesson_time,duration,status FROM schedule
+    for sid, at, duration, status in c.execute("""SELECT id,lesson_time,duration,status FROM schedule
              WHERE lesson_date=? AND teacher=?""",(item["date"],a["teacher"])).fetchall():
-        if str(status).lower() in CANCELLED:
+        if str(status).lower() in CANCELLED or sid == item.get("exception",{}).get("lesson"):
             continue
         try:
             left = minutes(at)
@@ -76,6 +77,8 @@ def inspect_slot(service, c, state, a, item):
     slot.update(date=item["date"],time=item["time"],hours=[start,end],extension=extension,
                 classroom=room["room_name"],location=room["location_name"],alternative=True)
     try:
+        if item.get("exception"):
+            slot["exception"] = item["exception"]
         details = service.details(c,slot)
         if details["room_id"] != int(item["room"]):
             errors.append("Room identity changed")
@@ -86,7 +89,7 @@ def inspect_slot(service, c, state, a, item):
             reason = "Teacher leave or pending leave"
         elif "冲突" in reason:
             reason = "Schedule conflict · teacher, student or room"
-        elif reason not in {"Room occupied or blocked","Outside allocated hours","Room allocated to another teacher",
+        elif reason not in {"Conflict changed","Room occupied or blocked","Outside allocated hours","Room allocated to another teacher",
                             "Extension requires an adjacent lesson in the same room","Insufficient travel time",
                             "Time has passed","Teacher or room occupied","No verified hours"}:
             reason = "Check active room, address, course, teacher and working hours"
@@ -110,7 +113,10 @@ def save_item(service,c,state,form,require):
                 verified=form.get("verified")=="yes",extension=form.get("extension")=="yes")
     minutes(item["time"])
     require(re.fullmatch(r"\d{2}:\d{2}",item["time"]) and re.fullmatch(r"[1-9]\d{0,8}",item["room"]))
+    authorize(c,state,a,item,form,require)
     slot, errors = inspect_slot(service,c,state,a,item)
+    if errors:
+        item.pop("exception", None)
     if not errors:
         item["slot"] = len(state["slots"])
         state["slots"].append(slot)
