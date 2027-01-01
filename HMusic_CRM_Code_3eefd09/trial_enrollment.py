@@ -185,7 +185,7 @@ class Journey:
     def check_plan_slot(self,c,j,p,day):
         i=record(c,'SELECT student_name FROM inquiries WHERE id=?',(j['inquiry_id'],))
         conflict_check(c,{'student_name':i['student_name'],'teacher':p['quote']['teacher']['name'],'duration':p['quote']['minutes'],'classroom':p['classroom'],'location':p['location']},day,p['time'])
-    def scan(self,c,j,start,end,course_type_id):
+    def scan(self,c,j,start,end,course_type_id,limit=12):
         a=checked_date(start);b=checked_date(end)
         if a<datetime.now(LA).date() or b<a or (b-a).days>28:raise ValueError('试听搜索需在未来29天范围内')
         ct=record(c,'SELECT * FROM course_types WHERE id=? AND active=1 AND COALESCE(is_group,0)=0',(int(course_type_id),))
@@ -205,7 +205,7 @@ class Journey:
                     try:conflict_check(c,slot,slot['date'],text)
                     except ValueError:continue
                     if slot not in out:out.append(slot)
-                    if len(out)>=12:return out
+                    if limit and len(out)>=limit:return out
         return out
     def offer(self,jid,d):
         c=self.db()

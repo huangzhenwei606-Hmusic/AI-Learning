@@ -309,6 +309,8 @@ class Operations:
         try:
             if os.environ.get('HMUSIC_STUDIO_AUTOMATION')=='1' and hasattr(self,'journeys'):
                 self.journeys.process()
+                if hasattr(self, "trial_links"):
+                    self.trial_links.tick()
             c=self.db();owner=secrets.token_hex(12);now=stamp()
             try:
                 c.execute("INSERT OR IGNORE INTO studio_leases VALUES ('tick','', '')")
