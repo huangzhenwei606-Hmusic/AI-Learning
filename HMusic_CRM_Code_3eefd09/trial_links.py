@@ -186,12 +186,18 @@ class Links:
                 raise ValueError
         elif s.get("extension"):
             raise ValueError
+        co_taught = set()
+        if table_exists(c, "group_session_teachers"):
+            co_taught = {r[0] for r in c.execute("""SELECT gt.schedule_id FROM group_session_teachers gt
+                JOIN schedule s ON gt.schedule_id=s.id WHERE s.lesson_date=?
+                AND LOWER(TRIM(gt.teacher_name))=LOWER(TRIM(?))""", (s["date"], s["teacher"])).fetchall()}
         adjacent = False
         for other in rows(c, "SELECT * FROM schedule WHERE lesson_date=?", (s["date"],)):
             if str(other["status"]).lower() in CANCELLED:
                 continue
             same_room = other["room_id"] == room["room_id"]
-            teacher = other["teacher"] == s["teacher"]
+            teacher = (other["id"] in co_taught or
+                       (other["teacher"] or "").strip().casefold() == s["teacher"].strip().casefold())
             if (other.get("is_group") and table_exists(c, "group_schedule_students")
                     and record(c, """SELECT schedule_id FROM group_schedule_students
                         WHERE schedule_id=? AND student_name=?""", (other["id"], s["student_name"]))):

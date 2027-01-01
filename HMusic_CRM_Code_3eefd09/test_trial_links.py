@@ -236,3 +236,11 @@ class LinkTests(unittest.TestCase):
         self.sql("UPDATE owner_room_allocations SET end_time='09:15'")
         self.owner('preview',409,slot=[0])
         self.sms.assert_not_called()
+
+    def test_co_teacher_busy_in_another_room(self):
+        self.sql(f"""CREATE TABLE group_session_teachers(schedule_id INTEGER,teacher_name TEXT);
+                 INSERT INTO schedule(id,lesson_date,lesson_time,duration,room_id,status,location_id)
+                    VALUES(17,'{self.day}','09:00',60,2,'scheduled',1);
+                 INSERT INTO group_session_teachers VALUES(17,'Other');""")
+        self.owner('scan',**self.data)
+        self.assertEqual([s['teacher'] for s in self.state()['slots']],['Xu Huang','Xu Huang'])
