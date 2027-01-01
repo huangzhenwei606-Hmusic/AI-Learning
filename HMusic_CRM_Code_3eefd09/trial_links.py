@@ -15,6 +15,7 @@ from flask import Blueprint, abort, redirect, render_template, request, session
 from studio_operations import CANCELLED, LA, checked_date, fingerprint, minutes, pack, record, stamp
 from trial_eligibility import private_trial_block_reason
 from trial_enrollment import lock, local
+from trial_alternatives import approved, drafts, blank, inspect_slot, save_item, live
 from studio_operations import conflict_check
 from teacher_room_booking import occupancy
 from trial_eligibility import table_exists
@@ -167,7 +168,7 @@ class Links:
             start, stop = s["hours"]
             if (not start <= minutes(s["time"]) <= stop - s["duration"]
                     or local(s["date"] + "T" + s["time"]) <= datetime.now(LA)):
-                raise ValueError
+                raise ValueError("Time has passed")
             conflict_check(c, s, s["date"], s["time"])
         else:
             self.j.check_trial(c, s)
@@ -186,7 +187,7 @@ class Links:
         room_key = dict(id=room["room_id"], location_id=room["location_id"],
                         room_name=s["classroom"], location_name=s["location"])
         if occupancy(c.cursor(), room_key, s["date"], s["time"], s["duration"], table_exists):
-            raise ValueError
+            raise ValueError("Room occupied or blocked")
         if not record(c, "SELECT teacher_name FROM teachers WHERE teacher_name=? AND COALESCE(active,1)=1",
                       (s["teacher"],)):
             raise ValueError
@@ -205,15 +206,17 @@ class Links:
                 if h["teacher"] == s["teacher"]:
                     assigned.append((left, right, h["room_id"]))
                 elif left < start+s["duration"] and right > start:
-                    raise ValueError
+                    raise ValueError("Room allocated to another teacher")
+            if s.get("alternative") and not assigned:
+                raise ValueError("No verified hours")
             if s.get("extension"):
                 if not any(end == start and rid == room["room_id"] for _, end, rid in assigned):
-                    raise ValueError
+                    raise ValueError("Outside allocated hours")
             elif assigned and not any(left <= start and right >= start+s["duration"]
                                       and rid == room["room_id"] for left,right,rid in assigned):
-                raise ValueError
-        elif s.get("extension"):
-            raise ValueError
+                raise ValueError("Outside allocated hours")
+        elif s.get("extension") or s.get("alternative"):
+            raise ValueError("No verified hours")
         co_taught = set()
         if table_exists(c, "group_session_teachers"):
             co_taught = {r[0] for r in c.execute("""SELECT gt.schedule_id FROM group_session_teachers gt
@@ -242,9 +245,9 @@ class Links:
                     and b + int(other["duration"] or 0) == start):
                 adjacent = True
             if gap < (travel if teacher and not same_site else 0):
-                raise ValueError
+                raise ValueError("Teacher or room occupied" if gap < 0 else "Insufficient travel time")
         if s.get("extension") and not adjacent:
-            raise ValueError
+            raise ValueError("Extension requires an adjacent lesson in the same room")
         return room
 
     def valid(self, c, s):
@@ -320,6 +323,15 @@ class Links:
                   (s["date"], s["time"], s["teacher"], s["location"] + " / " + s["classroom"], stamp(), lead["id"]))
         return sid
 
+    def available(self, c, state, n):
+        if state["stage"] != "scan":
+            teacher = next((a for a in state["invites"] if a["teacher"] and n in approved(a)), None)
+            if not teacher or not live(c, teacher):
+                return False
+            if fingerprint(self.recipient(c, {}, teacher["teacher"])) != teacher["recipient"]:
+                return False
+        return self.valid(c, state["slots"][n])
+
     def messages(self, c, lead, state, ids):
         stage = state["stage"]
         slots = state["slots"]
@@ -336,9 +348,9 @@ class Links:
                     messages.append((teacher, body, []))
         else:
             allowed = (set(range(len(slots))) if stage == "scan" else
-                       {n for a in state["invites"] for n in a.get("answer", [])})
+                       {n for a in state["invites"] for n in approved(a)})
             require(ids and set(ids) <= allowed and len(ids) <= 36)
-            require(all(self.valid(c, slots[n]) for n in ids))
+            require(all(self.available(c, state, n) for n in ids))
             if stage == "scan":
                 body = TEACHER
                 if slots[ids[0]].get("extension"):
@@ -448,9 +460,19 @@ def register_trial_links(app, journey, api):
             stage = state["stage"]
             if request.method == "POST":
                 require(form.get("version") == str(state["version"]))
+            if action == "check":
+                require(stage == "teachers" and state["source"] == identity(lead))
+                service.eligible(c, lead)
+                save_item(service, c, state, form, require)
+                service.save(c, i, state)
+                c.commit()
+                return redirect(request.path, 303)
             if action == "reset":
                 require(stage not in ("booked", "notified"))
-                service.save(c, i, dict(stage="new", version=state["version"], slots=[], invites=[]))
+                history = state.pop("history", [])
+                if state["invites"]:
+                    history.append(state)
+                service.save(c, i, dict(stage="new", version=state["version"], slots=[], invites=[], history=history))
                 c.commit()
                 return redirect(request.path, 303)
             if action == "scan":
@@ -458,7 +480,7 @@ def register_trial_links(app, journey, api):
                 require(stage in ("new", "scan"))
                 slots = service.scan(c, lead, form)
                 state = dict(stage="scan", version=state["version"], slots=slots, invites=[],
-                             source=identity(lead), round=secrets.token_hex(12), delivery={})
+                             history=state.get("history", []), source=identity(lead), round=secrets.token_hex(12), delivery={})
                 service.save(c, i, state)
                 c.commit()
                 return redirect(request.path, 303)
@@ -469,7 +491,8 @@ def register_trial_links(app, journey, api):
                 if stage != "booked":
                     service.eligible(c, lead)
                 if action == "confirm":
-                    require(stage == "selected")
+                    require(stage == "selected" and time.time() < state["invites"][-1]["expires"]
+                            and service.available(c,state,state["choice"]))
                     require(service.recipient(c, lead, None) and
                             fingerprint(service.recipient(c, lead, None)) == state["invites"][-1]["recipient"])
                     sid = service.book(c, lead, state["slots"][state["choice"]])
@@ -488,9 +511,17 @@ def register_trial_links(app, journey, api):
                 service.save(c, i, state)
                 c.commit()
             selectable = (range(len(state["slots"])) if stage == "scan" else
-                          [n for a in state["invites"] for n in a.get("answer", [])])
-            valid = {n for n in selectable if service.valid(c, state["slots"][n])} if stage in ("scan","teachers","selected") else set()
-            return render_template("trial_links.html", owner=True, lead=lead, state=state, valid=valid,
+                          [n for a in state["invites"] for n in approved(a)])
+            valid = {n for n in selectable if service.available(c, state, n)} if stage in ("scan","teachers","selected") else set()
+            alternatives = []
+            if stage == "teachers" and not preview:
+                for pos, a in enumerate(state["invites"]):
+                    if a["teacher"] and a.get("response") == "other":
+                        items = drafts(state,a)
+                        checks = [(x,inspect_slot(service,c,state,a,x)[1]) for x in items]
+                        alternatives.append((pos,a,checks,live(c,a)))
+            return render_template("trial_links.html", alternatives=alternatives, approved=approved,
+                blank=blank, owner=True, lead=lead, state=state, valid=valid,
                 preview=preview, ids=ids, summary=summary, today=datetime.now(LA).date(),
                 ready=service.ready(preview),
                 courses=rows(c,"SELECT id,name,duration FROM course_types WHERE active=1 AND COALESCE(is_group,0)=0"),
@@ -528,7 +559,7 @@ def register_trial_links(app, journey, api):
             choices = sorted(a["ids"], key=lambda n: (state["slots"][n]["date"],state["slots"][n]["time"]))
             ids = sorted(set(map(int, form.getlist("slot"))))
             require(set(ids) <= set(choices))
-            valid = {n for n in choices if service.valid(c, state["slots"][n])}
+            valid = {n for n in choices if (service.valid(c,state["slots"][n]) if teacher else service.available(c,state,n))}
             if action in ("review", "submit"):
                 require(ids and (teacher or len(ids) == 1) and set(ids) <= valid)
             if action == "submit" and not teacher:

@@ -67,6 +67,11 @@ textarea{width:100%}
 main:not(.owner) .btn{width:100%;font-size:15px}
 summary{cursor:pointer;color:var(--brand);margin:12px 0}
 .warning{color:var(--bad)}
+.proposal label{display:block;margin:10px 0;min-width:0}
+.proposal select,.proposal input:not([type=checkbox]){display:block;width:100%;min-width:0;font-size:16px}
+.proposal-check{padding:14px 0;border-bottom:1px solid var(--line)}
+.proposal-check p{margin:5px 0}.card{overflow-wrap:anywhere;min-width:0}
+@media(max-width:500px){.proposal .row{display:block}.proposal .btn,.owner .btn.pri{width:100%;white-space:normal}}
 </style></head>
 <body><main {% if owner %}class="owner"{% endif %}>
 <div class="pg-h"><div class="av">H</div><div><b>H-Music &amp; Art</b><span>Trial class schedule · Pacific time</span></div></div>
@@ -121,13 +126,14 @@ if(link){
 {% if stage=='scan' and not state.slots %}No matches. Check hours, duration, campus address, leave and conflicts.{% endif %}
 </form>
 {% endif %}
+{% include "trial_alternatives.html" %}
 {% if state.delivery %}<p>{% for m in state.delivery.values() %}{{m.name}} · {{m.status}} &nbsp; {% endfor %}</p>{% endif %}
 <form class="card" method="post">{{version()}}
 {% if stage in ['scan','teachers','parent','other','selected'] %}
 {% for a in state.invites %}
 <h2>{{a.teacher or 'Parent'}} · {{ {'submit':'Replied','other':'Requested another time','decline':'Declined'}.get(a.response,'Awaiting reply') }}</h2>
 {% if a.note %}<p>{{a.note}}</p>{% endif %}
-{% for n in a.answer %}
+{% for n in approved(a) %}
 {% if stage=='teachers' %}<label class="slot {{'gone' if n not in valid}}"><input type="checkbox" name="slot" value="{{n}}" {{'disabled' if n not in valid}}><span>{{summary(state.slots[n])}}</span>{{'Taken' if n not in valid}}</label>
 {% else %}<p>{{summary(state.slots[n])}}</p>{% endif %}
 {% endfor %}{% endfor %}
@@ -136,9 +142,9 @@ if(link){
 <label class="slot {{'gone' if loop.index0 not in valid}}"><input type="checkbox" name="slot" value="{{loop.index0}}" {{'disabled' if loop.index0 not in valid}}><span>{{summary(s)}} {{'· Extension request' if s.extension}}</span>{{'Taken' if loop.index0 not in valid}}</label>
 {% endfor %}
 {% endif %}
-{% if stage in ['scan','teachers'] and valid %}<button class="btn pri" name="op" value="preview">Preview {{'teacher SMS' if stage=='scan' else 'parent invitation'}}</button>{% endif %}
+{% if stage in ['scan','teachers'] and valid %}<button class="btn pri" name="op" value="preview">{{'Preview teacher SMS' if stage=='scan' else 'Approve & Send to Parent · Preview'}}</button>{% endif %}
 {% if stage=='selected' %}<h2>Parent chose</h2><p>{{summary(state.slots[state.choice])}}</p>
-{% if state.choice in valid %}<button class="btn pri" name="op" value="confirm">Confirm &amp; Add to Schedule</button>{% else %}<p class="warning">Time unavailable. Request new times.</p>{% endif %}
+{% if state.choice in valid %}<button class="btn pri" name="op" value="confirm">Confirm Booking &amp; Add to Schedule</button>{% else %}<p class="warning">Time unavailable. Request new times.</p>{% endif %}
 {% endif %}
 {% elif stage in ['booked','notified'] %}<h2>Scheduled · #{{state.schedule}}</h2>{{summary(state.slots[state.choice])}}
 {% if stage=='booked' %}<p><button class="btn pri" name="op" value="preview">Preview confirmations and releases</button></p>{% endif %}
