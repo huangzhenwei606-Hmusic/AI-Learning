@@ -179,7 +179,8 @@ class LinkTests(unittest.TestCase):
 
     def test_timeout_alternatives_and_dedupe(self):
         with patch.dict(os.environ,HMUSIC_TRIAL_WEBHOOK='1',HMUSIC_TRIAL_WEBHOOK_URL='https://example.org',
-                        HMUSIC_TRIAL_WEBHOOK_SECRET='test'), patch('trial_links.http.urlopen') as post:
+                        HMUSIC_TRIAL_WEBHOOK_SECRET='test'), patch('trial_links.http.build_opener') as factory:
+            post = factory.return_value.open
             post.return_value.__enter__.return_value.status=200
             self.links.intake(1)
             self.links.intake(1)
@@ -244,3 +245,27 @@ class LinkTests(unittest.TestCase):
                  INSERT INTO group_session_teachers VALUES(17,'Other');""")
         self.owner('scan',**self.data)
         self.assertEqual([s['teacher'] for s in self.state()['slots']],['Xu Huang','Xu Huang'])
+
+    def test_pinned_orca_url_only(self):
+        import hashlib
+        from trial_links import NoRedirect, webhook_headers
+        url = "https://example.org/mock-private-path"
+        mode = "orca_url:" + hashlib.sha256(url.encode()).hexdigest()
+        with patch.dict(os.environ, HMUSIC_TRIAL_WEBHOOK="1", HMUSIC_TRIAL_WEBHOOK_URL=url,
+                        HMUSIC_TRIAL_WEBHOOK_SECRET="dummy", HMUSIC_TRIAL_WEBHOOK_AUTH=mode), \
+                patch("trial_links.http.build_opener") as factory:
+            post = factory.return_value.open
+            post.return_value.__enter__.return_value.status = 204
+            self.assertIsNone(webhook_headers(url + "/other"))
+            self.assertIsNone(webhook_headers(url.replace("https:", "http:")))
+            self.links.intake(1)
+            self.links.tick()
+            self.links.tick()
+            post.assert_called_once()
+            self.assertFalse(post.call_args.args[0].has_header("Authorization"))
+            self.assertIsInstance(factory.call_args.args[0], NoRedirect)
+            self.assertIsNone(NoRedirect().redirect_request(None,None,302,None,None,url))
+            os.environ["HMUSIC_TRIAL_WEBHOOK_AUTH"] = "bearer"
+            self.assertEqual(webhook_headers(url), {"Authorization": "Bearer dummy"})
+            os.environ["HMUSIC_TRIAL_WEBHOOK_AUTH"] = "auto"
+            self.assertIsNone(webhook_headers(url))
