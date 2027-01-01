@@ -1,5 +1,8 @@
 """Owner-reviewed trial requests. Invitations are capabilities sent in URL fragments."""
+from http.client import HTTPException
+import hashlib
 import json
+from urllib.parse import urlsplit
 import os
 import re
 import secrets
@@ -43,6 +46,30 @@ def identity(i):
 def summary(s):
     return (f"{s['date']} {s['time']} PT with {s['teacher']} · {s['location']} · "
             f"{s['classroom']} · {s['address']} · {s['duration']} min · {s['fee']}")
+
+
+class NoRedirect(http.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def webhook_headers(url):
+    """Only an explicit exact endpoint pin permits Orca URL authentication."""
+    try:
+        parsed = urlsplit(url)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+                or parsed.fragment or any(ch.isspace() for ch in url)):
+            return None
+        _ = parsed.port
+    except ValueError:
+        return None
+    mode = os.getenv("HMUSIC_TRIAL_WEBHOOK_AUTH", "bearer")
+    if mode == "bearer":
+        secret = os.getenv("HMUSIC_TRIAL_WEBHOOK_SECRET")
+        return {"Authorization": "Bearer " + secret} if secret else None
+    if mode == "orca_url:" + hashlib.sha256(url.encode()).hexdigest():
+        return {}
+    return None
 
 
 class Links:
@@ -93,8 +120,8 @@ class Links:
                 c.execute("UPDATE trial_link_requests SET due=0 WHERE inquiry_id=?", (i,))
             c.commit()
             url = os.getenv("HMUSIC_TRIAL_WEBHOOK_URL", "")
-            secret = os.getenv("HMUSIC_TRIAL_WEBHOOK_SECRET")
-            if not enabled("WEBHOOK") or not url.startswith("https://") or not secret:
+            headers = webhook_headers(url)
+            if not enabled("WEBHOOK") or headers is None:
                 return
             for key, kind, i in c.execute("""SELECT event_key,kind,inquiry_id FROM trial_link_events
                     WHERE delivery='pending' LIMIT 25""").fetchall():
@@ -104,15 +131,16 @@ class Links:
                 if not claimed:
                     continue
                 data = pack(dict(event=kind, request_id=i, id=key)).encode()
-                req = http.Request(url, data, {"Content-Type": "application/json",
-                                              "Idempotency-Key": key})
-                req.add_unredirected_header("Authorization", "Bearer " + secret)
                 try:
-                    with http.urlopen(req, timeout=4) as response:
+                    req = http.Request(url, data, {"Content-Type": "application/json",
+                                                   "Idempotency-Key": key})
+                    for name, value in headers.items():
+                        req.add_unredirected_header(name, value)
+                    with http.build_opener(NoRedirect()).open(req, timeout=4) as response:
                         if 200 <= response.status < 300:
                             c.execute("UPDATE trial_link_events SET delivery='sent' WHERE event_key=?", (key,))
                             c.commit()
-                except OSError:
+                except (OSError, ValueError, HTTPException):
                     pass  # Unknown delivery requires reconciliation, never blind retry.
 
     def load(self, c, i):
