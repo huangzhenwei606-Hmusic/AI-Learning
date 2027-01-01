@@ -11,7 +11,7 @@ from contextlib import closing
 from datetime import datetime, timedelta
 from urllib import request as http
 
-from flask import Blueprint, abort, redirect, render_template, request
+from flask import Blueprint, abort, redirect, render_template, request, session
 from studio_operations import CANCELLED, LA, checked_date, fingerprint, minutes, pack, record, stamp
 from trial_eligibility import private_trial_block_reason
 from trial_enrollment import lock, local
@@ -432,6 +432,10 @@ def register_trial_links(app, journey, api):
     @bp.route("/trial-links/<int:i>", methods=["GET", "POST"])
     def owner(i):
         if not api["require_owner"]():
+            if request.method == "GET" and not any(session.get(key) is not None for key in (
+                "user_role", "teacher_name", "parent_id", "parent_student_name", "director_id"
+            )):
+                return redirect(f"/owner_login?trial={i}")
             abort(403)
         form = request.form
         action = form.get("op", form.get("action", ""))

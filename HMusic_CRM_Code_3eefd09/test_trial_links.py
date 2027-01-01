@@ -165,7 +165,17 @@ class LinkTests(unittest.TestCase):
 
     def test_guards(self):
         with patch.dict(self.links.api, require_owner=lambda: False):
-            self.assertEqual(self.client.get(self.path).status_code,403)
+            result = self.client.get(self.path + "?next=//outside.invalid")
+            self.assertEqual(result.location, "/owner_login?trial=1")
+            self.assertEqual(self.client.post(self.path).status_code, 403)
+            for key, value in (("user_role","teacher"), ("user_role","parent"),
+                               ("user_role","director"), ("teacher_name","Demo"), ("parent_id",1)):
+                with self.client.session_transaction() as sess:
+                    sess.clear()
+                    sess[key] = value
+                self.assertEqual(self.client.get(self.path).status_code, 403)
+            with self.client.session_transaction() as sess:
+                sess.clear()
         self.assertEqual(self.client.get('/trial-invite').status_code,200)
         self.owner('scan',start=self.day,end=self.day,course='1')
         self.assertEqual(len(self.state()['slots']),6)
