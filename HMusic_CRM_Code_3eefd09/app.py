@@ -565,6 +565,12 @@ def require_owner():
     return session.get("user_role") == "owner"
 
 
+@app.route("/owner/invoice/approved-correction", methods=["POST"])
+def owner_correct_approved_invoice():
+    from invoice_correction import owner_request
+    return owner_request(require_owner, hmusic_validate_csrf)
+
+
 def ensure_owner():
     if not require_owner():
         abort(redirect("/owner_login"))

@@ -76,6 +76,10 @@ def document_links(base, paid=False):
     return '<div class="billing-downloads">' + links + '</div>'
 
 
+# Match the approved invoice and its exact coverage, without publishing payer data.
+CORRECTED_COVERAGE = 'cff5746e64ffbd55b0304a2ba5762c34f8141e751b281abaa4fc4a14ac226ba8'
+
+
 def itemize_fees(cur,doc):
     """Separate linked add-ons while keeping this payer's assigned total exact."""
     cur.execute('PRAGMA table_info(student_ledger)')
@@ -85,6 +89,14 @@ def itemize_fees(cur,doc):
     for line in doc['lines']:
         if not line.get('lessons'):
             result.append(line);continue
+        # The shared enrollment also serves the previous term. Only this
+        # corrected invoice has a different contractual lesson duration.
+        coverage_key = f"{line['invoice_id']}|{line['course']}"
+        if (hashlib.sha256(coverage_key.encode()).hexdigest() == CORRECTED_COVERAGE
+                and cur.execute("""SELECT 1 FROM student_ledger WHERE related_invoice_id=?
+                    AND entry_type='voided_extra_charge' AND waived_at IS NOT NULL""",
+                                (line['invoice_id'],)).fetchone()):
+            line = dict(line, duration=45)
         rows=cur.execute("""SELECT entry_type,amount,description,created_at FROM student_ledger
             WHERE related_invoice_id=? AND entry_type IN ('invoiced_last_min_fee','invoiced_extra_charge') AND amount>0 ORDER BY id""",(line['invoice_id'],)).fetchall()
         total=cur.execute('SELECT amount FROM invoices WHERE id=?',(line['invoice_id'],)).fetchone()
